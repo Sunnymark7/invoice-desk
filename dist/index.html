@@ -6,7 +6,7 @@
   <meta name="description" content="在浏览器本地识别、核对、汇总并合并 PDF 发票。">
   <title>票据台</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23151b2b'/%3E%3Cpath d='M19 13h26v38l-5-3-4 3-4-3-4 3-4-3-5 3V13Z' fill='%23f6f3eb'/%3E%3Cpath d='M25 23h14M25 31h14M25 39h8' stroke='%23e56f3e' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="./styles.css?v=20261125-finance-final">
+  <link rel="stylesheet" href="./styles.css?v=20261125-finance-page-02">
 </head>
 <body>
 <main class="shell">
@@ -14,7 +14,8 @@
       <section id="uploadPanel" class="upload-panel landing-panel" aria-labelledby="landingTitle">
         <h1 id="landingTitle">整理发票</h1>
         <button id="dropZone" class="drop-zone" type="button" aria-label="选择票据文件">选择票据文件</button>
-        <p class="landing-drop-copy">或将 PDF 拖到这里</p>
+        <p class="landing-drop-copy">拖入文件，或按 Ctrl+V 粘贴票据</p>
+        <button class="secondary-button paste-image-button" data-paste-image type="button">粘贴图片</button>
         <p class="landing-file-types">PDF · OFD · JPG · PNG · WebP</p>
       </section>
       <input id="fileInput" type="file" accept="application/pdf,.pdf,.ofd,image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" multiple hidden>
@@ -35,6 +36,7 @@
           <h1>本批票据</h1>
           <button id="continueImportButton" class="secondary-button" type="button">继续添加票据</button>
           <button id="financeButton" class="secondary-button finance-entry" type="button" disabled>财务审查</button>
+          <button class="secondary-button paste-image-button" data-paste-image type="button">粘贴图片</button>
           <details class="feature-guide">
             <summary>功能说明</summary>
             <dl>
@@ -176,29 +178,40 @@
     </div>
   </dialog>
 
-  <dialog id="financeDialog" class="finance-dialog" aria-labelledby="financeTitle">
+  <section id="financePage" class="finance-page" aria-labelledby="financeTitle" hidden>
     <div class="finance-shell">
-      <header class="details-header"><div><h2 id="financeTitle">财务审查</h2><p>票种分类 · 税额核对 · 抵扣确认</p></div><button id="closeFinanceButton" class="icon-button" type="button" aria-label="关闭财务审查">×</button></header>
+      <header class="finance-header"><button id="closeFinanceButton" class="secondary-button" type="button">← 返回票据整理</button><div><h1 id="financeTitle" tabindex="-1">财务审查</h1><p>对照原票，逐项核定</p></div><button id="financeAddButton" class="secondary-button" type="button">继续添加票据</button></header>
+      <p id="financeProgress" class="finance-progress" role="status" aria-live="polite" hidden></p>
       <div class="finance-metrics"><article><span>专票候选税额（元）</span><strong id="financeCandidate">0.00</strong></article><article><span>财务确认抵扣（元）</span><strong id="financeConfirmed">0.00</strong></article><article><span>待财务核定</span><strong id="financePending">0</strong></article></div>
       <div class="finance-toolbar"><label>票种 / 状态<select id="financeFilter"><option value="all">全部票据</option><option value="special">增值税专用发票</option><option value="ordinary">普通发票</option><option value="rail">铁路电子客票</option><option value="air">航空电子客票</option><option value="unknown">票种待核对</option><option value="other">其他票据</option><option value="pending">待财务核定</option></select></label><span id="financeListCount"></span><button id="financeExportButton" class="primary-button" type="button">导出整批财务明细</button></div>
       <div class="finance-body">
         <div id="financeList" class="finance-list" role="region" aria-label="财务票据列表" tabindex="0"></div>
         <p id="financeEmptyState" class="finance-empty" hidden>此分类没有票据，请选择其他分类。</p>
+        <div class="finance-pane-tabs" role="group" aria-label="财务审查显示区域"><button data-finance-pane="original" type="button" aria-pressed="true">发票原件</button><button data-finance-pane="fields" type="button" aria-pressed="false">审查信息</button></div>
+        <section id="financeOriginal" class="finance-original" aria-label="发票原件预览">
+          <div class="finance-original-title"><strong>发票原件</strong><label>票内页码<select id="financePageSelect" aria-label="当前发票页码"></select></label></div>
+          <div class="finance-preview-tools" role="group" aria-label="原票预览工具"><button id="financeZoomOut" type="button" aria-label="缩小原票">−</button><button id="financeZoomReset" type="button">适应页面</button><button id="financeZoomIn" type="button" aria-label="放大原票">＋</button><button id="financeRotate" type="button">逆时针 90°</button></div>
+          <div class="finance-viewer"><div id="financeStage" class="finance-stage" tabindex="0" aria-label="拖动查看，滚轮缩放，左右方向键切换发票"><canvas id="financeCanvas" aria-label="当前发票原始票面"></canvas></div><p id="financeLoading" class="finance-loading" role="status">请选择发票</p><button id="financePrevButton" class="finance-nav prev" type="button" aria-label="上一张发票">‹<span>上一张</span></button><button id="financeNextButton" class="finance-nav next" type="button" aria-label="下一张发票">›<span>下一张</span></button></div>
+          <div class="finance-original-footer"><span id="financeOriginalLabel"></span><span>拖动 · 滚轮缩放</span></div>
+        </section>
         <form id="financeForm" class="finance-form" novalidate>
           <div class="finance-form-scroll">
-            <h3 id="financeSource"></h3><p id="financeIdentity" class="finance-identity"></p><p id="financeEvidence" class="finance-evidence"></p>
-            <div class="finance-ticket-actions"><button id="financePreviewButton" class="secondary-button" type="button">查看原票 / 核对抬头</button><button id="financeRetryButton" class="secondary-button" type="button">补充 OCR 识别</button></div>
+            <h2 class="finance-fields-title">识别与审查</h2><h3 id="financeSource"></h3><p id="financeIdentity" class="finance-identity"></p><p id="financeEvidence" class="finance-evidence"></p>
+            <dl id="financeRecognized" class="finance-recognized"></dl>
+            <details class="finance-local-checks"><summary>自动预审 · 本机规则</summary><ul id="financeChecks"></ul></details>
+            <div class="finance-ticket-actions"><button id="financePreviewButton" class="secondary-button" type="button">修改票面 / 核对抬头</button><button id="financeRetryButton" class="secondary-button" type="button">补充识别</button></div>
             <div class="finance-fields"><label>发票类型<select id="financeType"><option value="unknown">票种待核对</option><option value="special">增值税专用发票</option><option value="ordinary">普通发票</option><option value="rail">铁路电子客票</option><option value="air">航空电子客票</option><option value="other">其他票据</option></select></label><label>票面税率 / 征收率（%）<input id="financeRates" type="text" placeholder="例如 13 或 13, 6"></label><label>不含税金额（元）<input id="financeNet" type="number" step="0.01" inputmode="decimal"></label><label>票面税额（元）<input id="financeTax" type="number" step="0.01" inputmode="decimal"></label><label>抵扣处理<select id="financeDecision"><option value="pending">待财务核定</option><option value="deduct">财务确认抵扣</option><option value="no">不抵扣</option></select></label><label>确认可抵扣额（元）<input id="financeDeduct" type="number" min="0" step="0.01" inputmode="decimal"></label><label class="wide">审查备注<textarea id="financeNote" rows="2" placeholder="用途、未抵扣原因等"></textarea></label></div>
             <label class="finance-check"><input id="financeDeductionChecked" type="checkbox">已核实纳税人资格、经营用途、抬头及抵扣条件</label>
             <label class="finance-check"><input id="financeExempt" type="checkbox">票面注明免税 / 不征税</label>
-            <details class="finance-verification"><summary>发票真伪查验</summary><p>本地识别、重复检查和金额校验不代表真伪。需在税务总局平台填写验证码并核对原票。</p><div class="finance-ticket-actions"><button id="financeCopyButton" class="secondary-button" type="button">复制查验字段</button><a class="secondary-button" href="https://inv-veri.chinatax.gov.cn/" target="_blank" rel="noopener noreferrer">打开官方查验平台 ↗</a></div><label>手工记录官方结果<select id="financeVerified"><option value="unchecked">未查验</option><option value="consistent">官方信息一致</option><option value="inconsistent">官方信息不一致</option><option value="notfound">官方查无此票</option></select></label><label class="finance-check"><input id="financeOfficialChecked" type="checkbox">我已在官方平台完成查验，并对照原票确认结果</label></details>
+            <details class="finance-verification" open><summary>税务总局官方查验</summary><p class="finance-verification-state">未接入自动查验 · 官方网页需手动验证码</p><p>复制字段或导出当前发票，在官方平台完成查验，再记录结果。“查无此票”需检查输入及数据更新，不直接判定假票。</p><div class="finance-ticket-actions"><a class="secondary-button" href="https://inv-veri.chinatax.gov.cn/" target="_blank" rel="noopener noreferrer">打开官方平台 ↗</a><button id="financeCopyButton" class="secondary-button" type="button">复制查验字段</button><button id="financeSingleExportButton" class="secondary-button" type="button">导出当前发票</button></div><label>手工记录官方结果<select id="financeVerified"><option value="unchecked">未查验</option><option value="consistent">官方信息一致</option><option value="inconsistent">官方信息不一致</option><option value="notfound">官方查无此票</option></select></label><label class="finance-check"><input id="financeOfficialChecked" type="checkbox">我已在官方平台完成查验，并对照原票确认结果</label></details>
             <details class="finance-policy"><summary>抵扣口径与依据</summary><p>候选不等于可抵扣。普通发票不自动抵扣；铁路、航空、通行费等专项凭证单独核定。专票也需满足纳税人、用途及认证等条件。未识别税额不会按总额反推抵扣。</p><a href="https://szs.mof.gov.cn/zhengcefabu/202412/t20241225_3950494.htm" target="_blank" rel="noopener noreferrer">增值税法</a> · <a href="https://qingdao.chinatax.gov.cn/ssfg2019/zxwj/202602/t20260203_102259.html" target="_blank" rel="noopener noreferrer">2026 年进项税抵扣规定</a></details>
+            <details class="finance-policy"><summary>官方查验辅助扩展</summary><p>本机扩展可辅助填写官方表单，尝试识别一次图形验证码并发起一次查验；失败或出现额外验证时停下。官方页面结果需回到这里人工记录。</p><button id="financePluginTask" class="secondary-button" type="button">复制插件查验任务</button><p>需在 Edge / Chrome 安装随桌面交付的“官方发票审查助手”。未安装时可继续使用上方官方入口。</p></details>
           </div>
           <footer class="finance-save"><p id="financeMessage" role="status" aria-live="polite"></p><button id="financeResetButton" class="secondary-button" type="button">重置修改</button><button class="primary-button" type="submit">保存财务审查</button></footer>
         </form>
       </div>
     </div>
-  </dialog>
+  </section>
 
   <div id="dragInsertMarker" class="drag-insert-marker" hidden></div>
   <div id="selectionRect" class="selection-rect" hidden></div>
@@ -210,6 +223,6 @@
   <script src="./vendor/pdf-lib.min.js"></script>
   <script src="./vendor/tesseract.min.js"></script>
   <script type="module" src="./desktop.js"></script>
-  <script type="module" src="./app.js?v=20261125-finance-final"></script>
+  <script type="module" src="./app.js?v=20261125-finance-page-02"></script>
 </body>
 </html>

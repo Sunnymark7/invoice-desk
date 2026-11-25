@@ -1,15 +1,16 @@
 {
   "name": "invoice-desk",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "node scripts/serve.mjs",
-    "check": "node --check dist/app.js && node --check dist/finance.js && node --check dist/ocr-client.js && node --check dist/desktop.js",
+    "check": "node --check dist/app.js && node --check dist/finance.js && node --check dist/ocr-client.js && node --check dist/import-clipboard.js && node --check dist/audit-plugin.js && node --check dist/desktop.js && node --check plugins/official-audit/assistant.js && node --check plugins/official-audit/official-form.js",
     "test": "node --test tests/*.test.mjs",
-    "tauri": "node node_modules/@tauri-apps/cli/tauri.js",
-    "desktop": "node node_modules/@tauri-apps/cli/tauri.js dev",
-    "desktop:build": "node node_modules/@tauri-apps/cli/tauri.js build --bundles nsis"
+    "tauri": "node scripts/tauri.mjs",
+    "desktop": "node scripts/tauri.mjs dev",
+    "desktop:build": "node scripts/tauri.mjs build --bundles nsis",
+    "audit:package": "node scripts/package-audit-plugin.mjs"
   },
-  "devDependencies": { "@tauri-apps/cli": "2.11.3" }
+  "devDependencies": { "@tauri-apps/cli": "2.12.4" }
 }

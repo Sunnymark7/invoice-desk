@@ -3,6 +3,8 @@ import vm from 'node:vm';
 import { webcrypto } from 'node:crypto';
 import * as finance from '../dist/finance.js';
 import * as scan from '../dist/ocr-client.js';
+import * as clipboard from '../dist/import-clipboard.js';
+import * as audit from '../dist/audit-plugin.js';
 
 export function loadApp() {
   const nodes = new Map();
@@ -15,10 +17,11 @@ export function loadApp() {
       classList: { add() {}, remove() {}, toggle() {} }, setPointerCapture() {}, hasPointerCapture() { return false; } });
     return nodes.get(id);
   };
-  const context = vm.createContext({ ...scan, ...finance, console, crypto: webcrypto, Intl, URL, Blob, Map, Set,
+  const context = vm.createContext({ ...audit,...clipboard,...scan, ...finance, console, crypto: webcrypto, Intl, URL, Blob, Map, Set,
     setTimeout(fn, ms) { const timer = setTimeout(fn, ms); timers.add(timer); return timer; }, clearTimeout,
-    document: { getElementById: node, querySelectorAll() { return []; }, addEventListener() {} },
-    window: { addEventListener() {}, matchMedia: () => ({ matches: false }), devicePixelRatio: 1 },
+    requestAnimationFrame:fn=>setTimeout(fn,0),
+    document: { getElementById: node, querySelector(){return null;},querySelectorAll() { return []; }, addEventListener() {} },
+    window: { location:{hash:'',pathname:'/',search:''},history:{pushState(_state,_unused,url){context.window.location.hash=url.startsWith('#')?url:'';}},addEventListener() {}, matchMedia: () => ({ matches: false }), devicePixelRatio: 1 },
     pdfjsLib: { GlobalWorkerOptions: {}, getDocument: () => ({ promise: Promise.resolve({ numPages: 1, getPage: async () => ({}) }) }) },
     loadDraft: async () => null, saveDraft: async () => {}, deleteDraft: async () => {} });
   const source = fs.readFileSync(new URL('../dist/app.js', import.meta.url), 'utf8').replace(/^import .*;$/gm, '')

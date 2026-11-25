@@ -1,0 +1,12 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+const root=fileURLToPath(new URL('../',import.meta.url));
+const out=path.join(root,'delivery','official-audit-extension');
+await fs.mkdir(out,{recursive:true});
+await fs.cp(path.join(root,'plugins/official-audit'),out,{recursive:true});
+await fs.mkdir(path.join(out,'vendor/tessdata'),{recursive:true});
+for(const name of ['tesseract.min.js','worker.min.js','tesseract-core-simd-lstm.wasm.js'])await fs.copyFile(path.join(root,'dist/vendor',name),path.join(out,'vendor',name));
+for(const name of ['chi_sim.traineddata.gz','LICENSE'])await fs.copyFile(path.join(root,'dist/vendor/tessdata',name),path.join(out,'vendor/tessdata',name));
+await fs.copyFile(path.join(root,'dist/vendor/tessdata/LICENSE'),path.join(out,'vendor/LICENSE-Tesseract-Apache-2.0'));
+console.log(out);

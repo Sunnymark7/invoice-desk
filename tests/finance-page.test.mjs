@@ -1,0 +1,56 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {loadApp,importSynthetic} from './app-harness.mjs';
+import {clipboardFiles,isTextPasteTarget} from '../dist/import-clipboard.js';
+import {auditInvoices,officialAuditTask} from '../dist/audit-plugin.js';
+import {parseAuditTask,captchaCandidate} from '../plugins/official-audit/task.js';
+
+test('clipboard import accepts actual supported files and leaves normal field text alone',()=>{
+ const file={name:'scan.png',type:'image/png'},pdf={name:'unknown.pdf',type:''},bad={name:'x.exe',type:'application/octet-stream'};
+ assert.deepEqual(clipboardFiles({files:[file,pdf,bad]}),[file,pdf]);
+ assert.deepEqual(clipboardFiles({items:[{kind:'file',getAsFile:()=>file},{kind:'string'}]}),[file]);
+ assert.equal(isTextPasteTarget({closest:()=>({})}),true);assert.equal(isTextPasteTarget({closest:()=>null}),false);
+});
+
+test('finance is a separate route retaining batch order and guarding unsaved navigation',async t=>{
+ const app=loadApp();t.after(app.cleanup);const r=await importSynthetic(app,'one','11111111111111111111');
+ app.run('renderFinanceOriginal=()=>{}');app.context.openFinance();
+ assert.equal(app.context.window.location.hash,'#finance');assert.equal(app.node('financePage').hidden,false);assert.equal(app.node('reviewView').hidden,true);
+ app.run('financeDirty=true');app.context.closeFinance();assert.equal(app.run('state.activeView'),'finance');
+ app.context.window.location.hash='';app.context.syncFinanceRoute();assert.equal(app.context.window.location.hash,'#finance');
+ app.run('financeDirty=false');app.context.closeFinance();assert.equal(app.node('financePage').hidden,true);assert.equal(app.node('reviewView').hidden,false);
+ assert.equal(app.run('state.records[0].id'),r.id);assert.equal(app.run('totalAmount(countedRecords())'),10);
+});
+
+test('pasted files append through the normal importer and editing targets do not intercept paste',async t=>{
+ const app=loadApp();t.after(app.cleanup);await importSynthetic(app,'one','11111111111111111111');
+ app.run('addFiles=async files=>{globalThis.pastedFiles=files;};');let prevented=false;
+ const data={files:[{name:'new.pdf',type:'application/pdf'}]};
+ await app.context.handleFilePaste({target:{closest:()=>null},clipboardData:data,preventDefault(){prevented=true;}});
+ assert.equal(prevented,true);assert.equal(app.context.pastedFiles.length,1);assert.equal(app.run('state.records.length'),1);
+ app.context.pastedFiles=null;prevented=false;
+ await app.context.handleFilePaste({target:{closest:()=>({})},clipboardData:data,preventDefault(){prevented=true;}});
+ assert.equal(app.context.pastedFiles,null);assert.equal(prevented,false);
+});
+
+test('single invoice export copies only retained pages of the chosen invoice without changing totals',async t=>{
+ const app=loadApp();t.after(app.cleanup);const a=await importSynthetic(app,'a','11111111111111111111','10');await importSynthetic(app,'b','22222222222222222222','20');
+ app.run('financeRecordId=state.records[0].id;state.units.push({...state.units[0],id:"page2",page:2});');
+ const copied=[];app.context.window.PDFLib={PDFDocument:{create:async()=>({copyPages:async(_source,pages)=>{copied.push(...pages);return [{}];},addPage(){},save:async()=>new Uint8Array([1])}),load:async()=>({})}};
+ await app.context.exportFinanceOriginal();assert.deepEqual(copied,[0,1]);assert.match(app.context.download.name,/11111111111111111111-官方查验用.pdf/);
+ assert.equal(app.run('totalAmount(countedRecords())'),30);assert.equal(app.run('state.records.length'),2);assert.equal(app.run('state.records[0].id'),a.id);
+});
+
+test('local audit flags inconsistencies without asserting authenticity or changing decisions',()=>{
+ const records=[{id:'a',number:'1',date:'',amount:113,included:true,finance:{type:'special',net:100,tax:12}},{id:'b',number:'1',finance:{type:'unknown'}}];
+ const before=JSON.stringify(records),checks=auditInvoices(records);
+ assert.ok(checks[0].issues.includes('本批票号重复'));assert.ok(checks[0].issues.some(s=>s.includes('不等于')));assert.equal(JSON.stringify(records),before);
+});
+
+test('official task includes minimum fields, validates dates, and rejects uncertain or interactive captchas',()=>{
+ const task=officialAuditTask({number:'11111111111111111111',date:'2026-11-01',amount:113,buyer:'private buyer',finance:{net:100}});
+ assert.equal(task.invoice.buyer,undefined);assert.equal(parseAuditTask(JSON.stringify(task)).gross,113);
+ assert.throws(()=>parseAuditTask(JSON.stringify({...task,invoice:{...task.invoice,date:'2026-02-30'}})));
+ assert.equal(captchaCandidate({text:'A B 3 4',confidence:95},''),'AB34');
+ assert.throws(()=>captchaCandidate({text:'AB34',confidence:95},'请输入红色文字'));
+ assert.throws(()=>captchaCandidate({text:'AB34',confidence:30},''));
+});

@@ -1,0 +1,11 @@
+{
+  "manifest_version":3,
+  "name":"票据台 · 官方发票审查助手",
+  "version":"0.1.0",
+  "description":"用户发起的官方表单辅助、一次本机验证码识别与查验；不等同于税务授权接口。",
+  "permissions":["scripting"],
+  "host_permissions":["https://inv-veri.chinatax.gov.cn/*"],
+  "background":{"service_worker":"background.js"},
+  "action":{"default_title":"打开官方发票审查助手"},
+  "content_security_policy":{"extension_pages":"script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; worker-src 'self' blob:; connect-src 'self'"}
+}

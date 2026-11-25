@@ -3,6 +3,7 @@ src-tauri/target/
 src-tauri/gen/
 *.log
 .DS_Store
+delivery/
 
 src-tauri/icons/*
 !src-tauri/icons/32x32.png

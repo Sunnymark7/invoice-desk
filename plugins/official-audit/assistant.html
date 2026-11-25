@@ -1,0 +1,12 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>官方发票审查助手</title><link rel="stylesheet" href="assistant.css"></head><body><main>
+<header><span>票据台 · 本机扩展</span><h1>官方发票审查助手</h1><p>一次一票，结果以税务总局页面为准。</p></header>
+<label for="task">查验任务</label><textarea id="task" rows="5" placeholder="在财务审查中点击“复制插件查验任务”，然后粘贴到这里。"></textarea>
+<div class="notice"><strong>仅访问国家税务总局</strong><p>开始后会将票号、日期、发票代码及金额或校验码填写到 inv-veri.chinatax.gov.cn。原始发票和本机 OCR 结果不会发送到其他识别服务。验证码识别在本机执行，可能失败。</p></div>
+<label class="check"><input id="consent" type="checkbox">我同意把本张发票的上述查验字段发送到税务总局官方平台</label>
+<label class="check"><input id="autoCaptcha" type="checkbox">尝试识别一次验证码并发起一次查验（不自动重试）</label>
+<div class="actions"><button id="start" type="button">填写官方表单</button><button id="open" type="button" disabled>查看官方页面</button><button id="clear" type="button">清除任务</button></div>
+<p id="status" role="status" aria-live="polite">尚未开始 · 不在后台批量查验</p>
+<section id="challenge" hidden><h2>本次图形验证码</h2><img id="captchaImage" alt="官方本次验证码"><p id="captchaTip"></p></section>
+<section><h2>官方页面反馈</h2><pre id="result">尚未收到查验结果。界面填写、OCR 成功或按钮提交均不代表发票真实。</pre></section>
+<details><summary>限制与人工接管</summary><p>支持当前官方网页的基础表单。字段、验证码形态、颜色要求或页面结构不符合预期时停止；不会刷新验证码循环尝试、处理滑块或点击式挑战。验证码识别存在误差，注意官方每日查验次数限制。</p><p>此扩展不提供“保真”结论，不自动保存或勾选财务抵扣。请查看官方原始结果，在票据台记录并确认；扩展关闭即丢弃任务。</p></details>
+</main><script src="vendor/tesseract.min.js"></script><script type="module" src="assistant.js"></script></body></html>
