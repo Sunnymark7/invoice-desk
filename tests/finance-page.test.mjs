@@ -46,6 +46,14 @@ test('local audit flags inconsistencies without asserting authenticity or changi
  assert.ok(checks[0].issues.includes('本批票号重复'));assert.ok(checks[0].issues.some(s=>s.includes('不等于')));assert.equal(JSON.stringify(records),before);
 });
 
+test('deduction controls appear only when choosing a deduction without dropping their saved values',t=>{
+ const app=loadApp();t.after(app.cleanup);
+ app.node('financeDeduct').value='13.00';app.node('financeDecision').value='pending';app.context.updateFinanceDecisionFields();
+ assert.equal(app.node('financeDeductField').hidden,true);assert.equal(app.node('financeDeductionAck').hidden,true);
+ app.node('financeDecision').value='deduct';app.context.updateFinanceDecisionFields();
+ assert.equal(app.node('financeDeductField').hidden,false);assert.equal(app.node('financeDeductionAck').hidden,false);assert.equal(app.node('financeDeduct').value,'13.00');
+});
+
 test('official task includes minimum fields, validates dates, and rejects uncertain or interactive captchas',()=>{
  const task=officialAuditTask({number:'11111111111111111111',date:'2026-11-01',amount:113,buyer:'private buyer',finance:{net:100}});
  assert.equal(task.invoice.buyer,undefined);assert.equal(parseAuditTask(JSON.stringify(task)).gross,113);

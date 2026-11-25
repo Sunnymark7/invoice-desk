@@ -326,6 +326,7 @@ el('financeList').addEventListener('click', event => {
 });
 el('financeForm').addEventListener('input', () => { financeDirty = true; el('financeMessage').textContent = '财务修改尚未保存'; });
 el('financeForm').addEventListener('change', () => { financeDirty = true; el('financeMessage').textContent = '财务修改尚未保存'; });
+el('financeDecision').addEventListener('change',updateFinanceDecisionFields);
 el('financeForm').addEventListener('submit', event => { event.preventDefault(); saveFinance(); });
 el('financeResetButton').addEventListener('click', loadFinanceForm);
 el('financeExportButton').addEventListener('click', exportFinanceCsv);
@@ -2804,20 +2805,30 @@ function loadFinanceForm() {
   el('financeNet').value=f.net ?? '';
   el('financeTax').value=f.tax ?? '';
   el('financeDecision').value=review?.decision || 'pending';
+  updateFinanceDecisionFields();
   el('financeDeduct').value=review?.amount ?? '';
   el('financeNote').value=review?.note || '';
   el('financeVerified').value=record.verification?.key===financeKey(record)?record.verification.result:'unchecked';
   el('financeOfficialChecked').checked=false;
   el('financeDeductionChecked').checked=false;
   el('financeExempt').checked=Boolean(f.exempt);
-  el('financeEvidence').textContent=`${f.source || '票面提取'} · ${financeAssessment(record,hasExportablePage(record)).label} · ${verificationLabel(record)}`;
-  el('financeRecognized').innerHTML=[['价税合计',Number.isFinite(record.amount)?'¥'+money.format(record.amount):'未识别'],['开票日期',record.date||'未识别'],['购买方',record.buyer||'未识别'],['购买方税号',record.buyerTaxId||'未识别'],['销售方',record.seller||'未识别'],['发票号码',record.number||'未识别']].map(([label,value])=>`<div><dt>${label}</dt><dd>${escapeHtml(value)}</dd></div>`).join('');
+  el('financeEvidence').textContent=financeAssessment(record,hasExportablePage(record)).label;
+  const fields=items=>items.map(([label,value])=>`<div><dt>${label}</dt><dd>${escapeHtml(value)}</dd></div>`).join('');
+  el('financeRecognized').innerHTML=fields([['价税合计',Number.isFinite(record.amount)?'¥'+money.format(record.amount):'未识别'],['购买方',record.buyer||'未识别'],['开票日期',record.date||'未识别']]);
+  el('financeExtraFields').innerHTML=fields([['购买方税号',record.buyerTaxId||'未识别'],['销售方',record.seller||'未识别'],['发票号码',record.number||'未识别']]);
+  el('financeTaxSummary').innerHTML=`<span>税率 <b>${f.rates?.length?f.rates.join('% / ')+'%':f.exempt?'免税':'待核对'}</b></span><span>票面税额 <b>${Number.isFinite(f.tax)?'¥'+money.format(f.tax):'未识别'}</b></span>`;
+  el('financeVerificationBadge').textContent=verificationLabel(record).replace('人工记录：','');
   const checks=auditInvoices(state.records,hasExportablePage).find(item=>item.id===record.id)?.issues||[];
   el('financeChecks').innerHTML=checks.length?checks.map(issue=>`<li>${escapeHtml(issue)}</li>`).join(''):'<li>本地字段与金额预审未发现异常；真伪仍未查验。</li>';
   el('financeForm').querySelectorAll('input,select,textarea,button').forEach(input=>{input.disabled=isLocked();});
   el('financeMessage').textContent='';
   financeDirty=false;
   if(state.activeView==='finance')renderFinanceOriginal();
+}
+
+function updateFinanceDecisionFields(){
+  const deduct=el('financeDecision').value==='deduct';
+  el('financeDeductField').hidden=!deduct;el('financeDeductionAck').hidden=!deduct;
 }
 
 function saveFinance() {
