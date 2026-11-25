@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { webcrypto } from 'node:crypto';
+import * as finance from '../dist/finance.js';
+import * as scan from '../dist/ocr-client.js';
 
 export function loadApp() {
   const nodes = new Map();
@@ -13,7 +15,7 @@ export function loadApp() {
       classList: { add() {}, remove() {}, toggle() {} }, setPointerCapture() {}, hasPointerCapture() { return false; } });
     return nodes.get(id);
   };
-  const context = vm.createContext({ console, crypto: webcrypto, Intl, URL, Blob, Map, Set,
+  const context = vm.createContext({ ...scan, ...finance, console, crypto: webcrypto, Intl, URL, Blob, Map, Set,
     setTimeout(fn, ms) { const timer = setTimeout(fn, ms); timers.add(timer); return timer; }, clearTimeout,
     document: { getElementById: node, querySelectorAll() { return []; }, addEventListener() {} },
     window: { addEventListener() {}, matchMedia: () => ({ matches: false }), devicePixelRatio: 1 },

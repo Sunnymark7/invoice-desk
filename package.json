@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "node scripts/serve.mjs",
-    "check": "node --check dist/app.js && node --check dist/desktop.js",
+    "check": "node --check dist/app.js && node --check dist/finance.js && node --check dist/ocr-client.js && node --check dist/desktop.js",
     "test": "node --test tests/*.test.mjs",
     "tauri": "node node_modules/@tauri-apps/cli/tauri.js",
     "desktop": "node node_modules/@tauri-apps/cli/tauri.js dev",

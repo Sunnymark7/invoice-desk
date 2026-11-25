@@ -124,9 +124,10 @@ test('OCR failure terminates its worker and ignores late progress callbacks', as
   } };
   app.run('state.busy=true;globalThis.progressCalls=0;setProgress=()=>globalThis.progressCalls++;');
   await assert.rejects(app.context.ocrCanvas({}, 1, 'fixture'), /worker failure/);
+  const callsBeforeLateMessage = app.run('progressCalls');
   logger({ status: 'recognizing text', progress: 1 });
   assert.equal(terminated, 1);
-  assert.equal(app.run('progressCalls'), 0);
+  assert.equal(app.run('progressCalls'), callsBeforeLateMessage);
 });
 
 test('a failed local save leaves an explicit warning rather than claiming success', async t => {

@@ -1,0 +1,1 @@
+{"private":true,"description":"Optional reproducible browser OCR vendor build","dependencies":{"@gutenye/ocr-browser":"1.4.9","@gutenye/ocr-models":"1.4.2","onnxruntime-web":"1.31.1","@techstark/opencv-js":"4.9.0-release.3","esbuild":"0.28.2"}}

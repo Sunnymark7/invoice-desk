@@ -1,1 +1,7 @@
 .githooks/* text eol=lf
+dist/vendor/paddle/*.js text eol=lf
+dist/vendor/paddle/*.mjs text eol=lf
+dist/vendor/paddle/*.txt text eol=lf
+dist/vendor/paddle/SHA256SUMS text eol=lf
+dist/vendor/paddle/*.onnx binary
+dist/vendor/paddle/*.wasm binary

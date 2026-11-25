@@ -1,0 +1,84 @@
+// Local invoice evidence and financial review. No tax-service requests are made.
+export const invoiceTypeLabels = { special: '增值税专用发票', ordinary: '普通发票', rail: '铁路电子客票', air: '航空电子客票', other: '其他票据', unknown: '票种待核对' };
+const cents = n => Math.round(n * 100);
+const normalized = value => String(value || '').normalize('NFKC').replace(/[ \t]+/g, ' ');
+export function extractFinance(text, gross = null) {
+  text = normalized(text);
+  const compact = text.replace(/\s/g, '');
+  const type = /专用发票/.test(compact) ? 'special'
+    : /铁路电子客票/.test(compact) ? 'rail'
+    : /航空运输电子客票行程单/.test(compact) ? 'air'
+    : /普通发票|增值税电子普通发票/.test(compact) ? 'ordinary'
+    : /发票|票据号码/.test(compact) ? 'unknown' : 'other';
+  // A product specification such as "精度5%" is not a tax rate.
+  const taxRows = [...text.matchAll(/-?\d+\.\s*\d{2}\s+(\d{1,2}(?:\.\d+)?)\s*%\s*[¥￥]?\s*-?\d+\.\s*\d{2}(?!\d)/g), ...text.matchAll(/税率(?:\/征收率)?\s*[:：]\s*(\d{1,2}(?:\.\d+)?)\s*%/g)];
+  const rates = [...new Set(taxRows.map(match => Number(match[1])).filter(rate => rate >= 0 && rate <= 100))].sort((a,b) => a-b);
+  const exempt = /免税|不征税/.test(compact);
+  let net = null, tax = null;
+  const values = row => [...row.matchAll(/[-−]?\d+\.\s*\d{2}(?!\d)/g)].map(match => Number(match[0].replace(/\s/g, '').replace('−','-')));
+  const lines = text.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    if (!/合\s*计/.test(lines[i]) || /价\s*税|大\s*写|小\s*计/.test(lines[i])) continue;
+    const line = lines[i] + '\n' + (lines[i+1] && !/价\s*税|小\s*写|大\s*写/.test(lines[i+1]) ? lines[i+1] : '');
+    const amounts = values(line);
+    if (amounts.length === 2 && Number.isFinite(gross) && Math.abs(cents(amounts[0] + amounts[1]) - cents(gross)) <= 2) [net, tax] = amounts;
+    else if (exempt && amounts.length === 1 && Number.isFinite(gross) && cents(amounts[0]) === cents(gross)) { net = gross; tax = 0; }
+  }
+  const netMatch = text.match(/(?:不含税金额|金额合计|合计金额)\s*[:：]?\s*[¥￥]?\s*(-?\d+\.\s*\d{2})(?!\d)/);
+  const taxMatch = text.match(/(?:税额合计|合计税额|增值税税额)\s*[:：]?\s*[¥￥]?\s*(-?\d+\.\s*\d{2})(?!\d)/);
+  if (net == null && netMatch && taxMatch && Number.isFinite(gross)) {
+    const n = Number(netMatch[1].replace(/\s/g,'')), t = Number(taxMatch[1].replace(/\s/g,''));
+    if (Math.abs(cents(n+t)-cents(gross)) <= 2) { net=n; tax=t; }
+  }
+  const code = compact.match(/发票代码[:：]?(\d{10,12})(?!\d)/)?.[1] || '';
+  const checkCode = compact.match(/校验码[:：]?(\d{6,20})(?!\d)/)?.[1] || '';
+  return { type, rates, net, tax, exempt, code, checkCode, source: '票面提取', needsReview: type === 'unknown' || tax == null, transport: /铁路电子客票|航空运输电子客票|旅客运输|通行费|公路.*客票|水路.*客票/.test(compact), restricted: /餐饮服务|娱乐服务|居民日常服务|贷款服务|集体福利|个人消费/.test(compact) };
+}
+
+export function financeKey(record) {
+  const f = record.finance || {};
+  return JSON.stringify([record.number,record.date,record.amount,record.seller,record.buyer,record.buyerTaxId,f.type,f.rates,f.net,f.tax,f.exempt]);
+}
+
+export function verificationLabel(record) {
+  const result = record.verification;
+  if (!result || result.key !== financeKey(record)) return '未查验';
+  return ({ consistent:'人工记录：官方信息一致', inconsistent:'人工记录：官方信息不一致', notfound:'人工记录：官方查无此票' })[result.result] || '未查验';
+}
+
+export function financeAssessment(record, exportable = true) {
+  const f = record.finance || {}, review = record.financeReview;
+  if (!record.included || !Number.isFinite(record.amount) || !exportable || record.status === 'attachment') return { kind:'excluded', label:'附件 / 未计金额', candidate:null, confirmed:0 };
+  const validReview = review?.key === financeKey(record);
+  if (record.verification?.key === financeKey(record) && ['inconsistent','notfound'].includes(record.verification.result)) return {kind:'review',label:'官方查验异常 · 待核定',candidate:null,confirmed:0};
+  if (validReview && review.decision === 'no') return { kind:'no',label:'财务确认不抵扣',candidate:0,confirmed:0 };
+  const mathOk = Number.isFinite(f.net) && Number.isFinite(f.tax) && f.net>=0 && f.tax>=0 && Math.abs(cents(f.net+f.tax)-cents(record.amount)) <= 2;
+  const eligible = (!f.restricted || (review?.useConfirmed && review.note)) && (['special','rail','air'].includes(f.type) || (f.type === 'ordinary' && f.transport));
+  if (validReview && review.decision === 'deduct' && eligible && mathOk && !f.exempt && Number.isFinite(review.amount) && review.amount >= 0 && review.amount <= Math.max(0,f.tax)) return { kind:'confirmed',label:'财务确认抵扣',candidate:f.type==='special'?Math.max(0,f.tax):null,confirmed:review.amount };
+  if (record.amount < 0) return { kind:'review',label:'红字票据 · 财务核定冲减',candidate:null,confirmed:0 };
+  if (f.exempt || (mathOk && f.tax === 0)) return { kind:'no',label:'免税 / 零税额',candidate:0,confirmed:0 };
+  if (f.restricted) return {kind:'review',label:'用途需核定 · 不自动抵扣',candidate:null,confirmed:0};
+  if (f.type === 'special') return {kind:mathOk?'candidate':'review',label:mathOk?'专票候选 · 待财务确认':'专票税额待核对',candidate:mathOk?f.tax:null,confirmed:0};
+  if (['rail','air'].includes(f.type) || (f.type === 'ordinary' && f.transport)) return {kind:'review',label:'专项扣税凭证 · 财务核定',candidate:null,confirmed:0};
+  if (f.type === 'ordinary') return {kind:'no',label:'普通发票 · 不自动抵扣',candidate:0,confirmed:0};
+  return {kind:'review',label:'票种 / 税额待核对',candidate:null,confirmed:0};
+}
+
+export function financialTotals(records, isExportable = () => true) {
+  return records.reduce((totals, record) => {
+    const a=financeAssessment(record,isExportable(record));
+    totals.candidate += Number.isFinite(a.candidate)?cents(a.candidate):0;
+    totals.confirmed += cents(a.confirmed);
+    if (financeNeedsReview(record,isExportable(record))) totals.pending++;
+    if (record.finance?.type==='special') totals.special++;
+    if (record.finance?.type==='ordinary') totals.ordinary++;
+    return totals;
+  },{candidate:0,confirmed:0,pending:0,special:0,ordinary:0});
+}
+
+export function financeNeedsReview(record, exportable=true) {
+  const a=financeAssessment(record,exportable);
+  if(['review','candidate'].includes(a.kind))return true;
+  const reviewed = record.financeReview?.key===financeKey(record) && ['no','deduct'].includes(record.financeReview.decision);
+  return record.status==='review' && a.kind!=='excluded' && !reviewed;
+}
