@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="./styles.css?v=20261128-updater">
 </head>
 <body>
-<div class="corner-tools"><a id="desktopDownload" class="usage-chip" href="https://github.com/Sunnymark7/invoice-desk/releases/download/v0.3.0/invoice-desk_0.3.0_x64-setup.exe" target="_blank" rel="noopener noreferrer">下载 Windows 版</a><button id="updateButton" class="usage-chip" type="button" hidden>检查更新</button><button class="usage-chip usage-corner" type="button" data-usage-button><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3M16 5a3 3 0 0 1 0 6M17 14a5 5 0 0 1 4 5v2"/></svg><span>今日访客</span><strong data-usage-count>加载中</strong></button></div>
+<div class="corner-tools"><a id="desktopDownload" class="usage-chip" href="https://github.com/Sunnymark7/invoice-desk/releases/download/v0.3.1/invoice-desk_0.3.1_x64-setup.exe" target="_blank" rel="noopener noreferrer">下载 Windows 版</a><button id="updateButton" class="usage-chip" type="button" hidden>检查更新</button><button class="usage-chip usage-corner" type="button" data-usage-button><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3M16 5a3 3 0 0 1 0 6M17 14a5 5 0 0 1 4 5v2"/></svg><span>今日访客</span><strong data-usage-count>加载中</strong></button></div>
 <main class="shell">
     <section id="reviewView" class="app-view active" aria-label="票据整理">
       <section id="uploadPanel" class="upload-panel landing-panel" aria-labelledby="landingTitle">
@@ -247,8 +247,7 @@
   <dialog id="usageDialog" class="finance-result-dialog" aria-labelledby="usageTitle">
     <div class="finance-result-form"><header><h2 id="usageTitle">今日访客</h2><button id="usageClose" type="button" class="secondary-button" aria-label="关闭统计说明">×</button></header>
       <p id="usageMessage" role="status">统计尚未启用。</p>
-      <p class="finance-verify-note">统计来源：不蒜子。启用后服务方会收到访问 IP 和公开站点地址；票据台的请求不包含发票、金额、文件名或购买方。</p>
-      <p class="finance-verify-note">访客数仅为估算：同一出口 IP 可能对应多人，网络变化也可能重复计数。统计范围以服务方站点归组为准。</p>
+      <p class="finance-verify-note">由不蒜子按访问 IP 估算，不上传票据。</p>
       <button id="usageRetry" type="button" class="secondary-button" hidden>重试统计</button>
     </div>
   </dialog>
@@ -263,7 +262,7 @@
   <script src="./vendor/tesseract.min.js"></script>
   <script src="./desktop.js?v=20261128-updater"></script>
   <script type="module" src="./app.js?v=20261128-updater"></script>
-  <script type="module" src="./usage.js?v=20261128-visitors-on"></script>
+  <script type="module" src="./usage.js?v=20261128-ysneuro"></script>
   <script type="module" src="./updater.js?v=20261128-updater"></script>
 </body>
 </html>

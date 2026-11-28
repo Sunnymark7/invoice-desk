@@ -45,7 +45,7 @@ export function mountVisitors(doc, config, location, desktop = false) {
     try {
       const count = await fetchVisitors(config);
       display(new Intl.NumberFormat('zh-CN').format(count) + ' 人', 'ready');
-      message.textContent = '由不蒜子提供今日访客估算。按服务方的每日统计口径更新。';
+      message.textContent = '按日更新，人数仅供参考。';
       successful = true; retry.hidden = true;
     } catch {
       display('暂不可用', 'error');
