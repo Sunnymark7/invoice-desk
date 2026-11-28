@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="./styles.css?v=20261128-visitors">
 </head>
 <body>
+<button class="usage-chip usage-corner" type="button" data-usage-button><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3M16 5a3 3 0 0 1 0 6M17 14a5 5 0 0 1 4 5v2"/></svg><span>今日访客</span><strong data-usage-count>待开启</strong></button>
 <main class="shell">
     <section id="reviewView" class="app-view active" aria-label="票据整理">
       <section id="uploadPanel" class="upload-panel landing-panel" aria-labelledby="landingTitle">
@@ -17,7 +18,6 @@
         <p class="landing-drop-copy">拖入文件，或按 Ctrl+V 粘贴票据</p>
         <button class="secondary-button paste-image-button" data-paste-image type="button">粘贴图片</button>
         <p class="landing-file-types">PDF · OFD · JPG · PNG · WebP</p>
-        <button class="usage-chip" type="button" data-usage-button><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3M16 5a3 3 0 0 1 0 6M17 14a5 5 0 0 1 4 5v2"/></svg><span>今日访客</span><strong data-usage-count>待开启</strong></button>
       </section>
       <input id="fileInput" type="file" accept="application/pdf,.pdf,.ofd,image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" multiple hidden>
       <input id="replacementInput" type="file" accept="application/pdf,.pdf,.ofd,image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" hidden>
@@ -35,7 +35,6 @@
         <div class="workspace-fixed" aria-label="本批信息与操作">
         <header class="workspace-heading">
           <h1>本批票据</h1>
-          <button class="usage-chip" type="button" data-usage-button><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3M16 5a3 3 0 0 1 0 6M17 14a5 5 0 0 1 4 5v2"/></svg><span>今日访客</span><strong data-usage-count>待开启</strong></button>
           <button id="continueImportButton" class="secondary-button" type="button">继续添加票据</button>
           <button id="financeButton" class="secondary-button finance-entry" type="button" disabled>财务审查</button>
           <button class="secondary-button paste-image-button" data-paste-image type="button">粘贴图片</button>
