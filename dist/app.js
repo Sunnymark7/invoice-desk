@@ -1,7 +1,7 @@
 import * as pdfjsLib from './vendor/pdf.min.mjs';
 import { getDocument as getOfdDocument } from './vendor/ofdjs.js';
-import { loadDraft, saveDraft, deleteDraft } from './draft-store.js';
-import { extractFinance, financeKey, invoiceTypeLabels, financeAssessment, financeNeedsReview, financialTotals, verificationLabel, verificationKey, verificationResult, migrateVerification, financeOriginalFile } from './finance.js?v=20261126-official-review';
+import { loadDraft, saveDraft, deleteDraft } from './draft-store.js?v=20261128-conflict';
+import { extractFinance, financeKey, invoiceTypeLabels, financeAssessment, financeNeedsReview, financialTotals, verificationLabel, verificationKey, verificationResult, migrateVerification, financeOriginalFile } from './finance.js?v=20261128-tax-columns';
 import { recognizeScan, releaseScanWorker } from './ocr-client.js?v=20261125-finance-final';
 import { clipboardFiles, isTextPasteTarget } from './import-clipboard.js?v=20261125-finance-page';
 import { auditInvoices } from './audit-plugin.js?v=20261125-finance-page';
@@ -3355,8 +3355,8 @@ async function flushDraftSave() {
       draftDirty = false;
       setDraftStatus('');
     }
-  } catch {
-    if (revision === draftRevision) setDraftStatus('本地保存失败，请及时导出；刷新可能丢失修改');
+  } catch (error) {
+    if (revision === draftRevision) setDraftStatus(error?.code === 'DRAFT_CONFLICT' ? '草稿保存失败：其他窗口已更新批次。请先导出本页修改，再刷新页面。' : '本地保存失败，请及时导出；刷新可能丢失修改');
   }
 }
 
@@ -3368,7 +3368,7 @@ function clearLocalDraft() {
   draftWrites = draftWrites.catch(() => {}).then(() => deleteDraft());
   draftWrites.then(() => {
     if (revision === draftRevision) { draftDirty = false; setDraftStatus('本地草稿已清空'); }
-  }).catch(() => { if (revision === draftRevision) setDraftStatus('草稿清除失败，请检查浏览器本地存储'); });
+  }).catch(error => { if (revision === draftRevision) setDraftStatus(error?.code === 'DRAFT_CONFLICT' ? '草稿清除失败：其他窗口已更新批次，本页未覆盖它。' : '草稿清除失败，请检查浏览器本地存储'); });
 }
 
 async function restoreLocalDraft() {

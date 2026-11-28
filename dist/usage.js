@@ -12,6 +12,10 @@ export function canCount(config, location, desktop = false) {
   return config.enabled === true && !desktop && location.origin === config.origin && location.pathname === config.path;
 }
 
+export function usageDay(now = Date.now()) {
+  return new Date(now + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
 export async function fetchVisitors(config, fetcher = fetch) {
   const response = await fetcher(config.endpoint, {
     method: 'POST', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store',
@@ -30,7 +34,7 @@ export function mountVisitors(doc, config, location, desktop = false) {
   const message = doc.getElementById('usageMessage');
   const retry = doc.getElementById('usageRetry');
   const active = canCount(config, location, desktop);
-  let busy = false, successful = false;
+  let busy = false, successfulDay = '', attemptDay = '';
   function display(value, status) {
     buttons.forEach(button => {
       button.querySelector('[data-usage-count]').textContent = value;
@@ -40,23 +44,31 @@ export function mountVisitors(doc, config, location, desktop = false) {
     });
   }
   async function load() {
-    if (!active || busy || successful) return;
+    const day = usageDay();
+    if (!active || busy || successfulDay === day) return;
+    attemptDay = day;
     busy = true; retry.disabled = true; display('加载中', 'loading');
     try {
       const count = await fetchVisitors(config);
+      if (day !== usageDay()) return;
       display(new Intl.NumberFormat('zh-CN').format(count) + ' 人', 'ready');
       message.textContent = '按日更新，人数仅供参考。';
-      successful = true; retry.hidden = true;
+      successfulDay = day; retry.hidden = true;
     } catch {
       display('暂不可用', 'error');
       message.textContent = '统计服务暂时无法连接，不影响票据识别和导出。可稍后重试。';
-    } finally { busy = false; retry.disabled = false; }
+    } finally { busy = false; retry.disabled = false; if (day !== usageDay()) void load(); }
   }
   buttons.forEach(button => button.addEventListener('click', () => dialog.showModal()));
   doc.getElementById('usageClose').addEventListener('click', () => dialog.close());
   retry.addEventListener('click', load);
   retry.hidden = !active;
-  if (active) void load();
+  if (active) {
+    void load();
+    const refreshDay = () => { if (!doc.hidden && usageDay() !== attemptDay) { retry.hidden = false; void load(); } };
+    setInterval(refreshDay, 60000);
+    doc.addEventListener('visibilitychange', refreshDay);
+  }
   else {
     display(config.enabled ? '不参与统计' : '待开启', 'inactive');
     message.textContent = config.enabled ? '本机预览和桌面端不计入线上访客。' : '统计尚未启用，当前没有向统计服务发送请求。';

@@ -1,12 +1,6 @@
-const DAY = 24 * 60 * 60 * 1000;
-export function automaticCheckDue(next, now = Date.now()) {
-  return !Number.isFinite(next) || next <= now || next > now + DAY;
-}
-
-export async function mountUpdater(doc, desktop, storage = null) {
+export async function mountUpdater(doc, desktop) {
   if (!desktop) return;
   doc.getElementById('desktopDownload').hidden = true;
-  if (!storage) { try { storage = window.localStorage; } catch {} }
   const button = doc.getElementById('updateButton'), dialog = doc.getElementById('updateDialog');
   const status = doc.getElementById('updateStatus'), notes = doc.getElementById('updateNotes');
   const install = doc.getElementById('updateInstall'), check = doc.getElementById('updateCheck');
@@ -14,12 +8,16 @@ export async function mountUpdater(doc, desktop, storage = null) {
   let busy = false, installing = false, pending = null;
   let current = '未知';
   try { current = await desktop.version(); } catch { /* Checking can still work. */ }
-  button.hidden = false; button.textContent = `v${current} · 检查更新`;
+  button.hidden = false; button.textContent = `v${current}`;
+  button.setAttribute('aria-label', `当前版本 v${current}，点击检查更新`);
   status.textContent = `当前版本 v${current}`;
-  function remember(success) {
-    try { storage.setItem('invoice-update-next', String(Date.now() + (success ? DAY : 60 * 60 * 1000))); } catch {}
+  let pendingAnnouncement = false;
+  function announce() {
+    if (dialog.open) { pendingAnnouncement = false; return; }
+    if (!pendingAnnouncement || !pending || doc.querySelector('dialog[open]')) return;
+    pendingAnnouncement = false; dialog.showModal();
   }
-  async function scan() {
+  async function scan(notify = false) {
     if (busy) return;
     busy = true; check.disabled = true; install.disabled = true;
     status.textContent = '正在检查更新…'; check.setAttribute('aria-busy', 'true');
@@ -28,18 +26,21 @@ export async function mountUpdater(doc, desktop, storage = null) {
       status.textContent = pending ? `发现新版本 v${pending.version}，当前 v${current}` : `当前已是最新版本 v${current}`;
       notes.textContent = pending?.notes || '';
       install.hidden = !pending;
-      button.textContent = pending ? `新版 v${pending.version} 可更新` : `v${current} · 检查更新`;
+      button.textContent = pending ? `新版 v${pending.version} 可更新` : `v${current}`;
       button.dataset.available = String(Boolean(pending));
-      remember(true);
+      button.title = status.textContent;
+      pendingAnnouncement = Boolean(pending && notify);
+      announce();
     } catch (error) {
       pending = null; install.hidden = true; notes.textContent = '';
       status.textContent = typeof error === 'string' ? error : error?.message || '暂时无法检查更新，请稍后重试';
-      button.textContent = `v${current} · 检查更新`; button.dataset.available = 'false';
-      remember(false);
+      button.textContent = `v${current}`; button.dataset.available = 'false';
+      button.title = status.textContent; pendingAnnouncement = false;
     } finally { busy = false; check.disabled = false; install.disabled = false; check.setAttribute('aria-busy', 'false'); }
   }
   button.addEventListener('click', () => dialog.showModal());
-  check.addEventListener('click', scan);
+  check.addEventListener('click', () => scan());
+  doc.addEventListener('close', announce, true);
   later.addEventListener('click', () => dialog.close());
   dialog.addEventListener('cancel', event => { if (installing) event.preventDefault(); });
   install.addEventListener('click', async () => {
@@ -62,15 +63,8 @@ export async function mountUpdater(doc, desktop, storage = null) {
     } catch (error) { status.textContent = typeof error === 'string' ? error : error?.message || '更新未完成，可重试'; }
     finally { unlock?.(); busy = false; installing = false; install.disabled = false; check.disabled = false; later.disabled = false; progress.hidden = true; }
   });
-  function autoScan() {
-    let next = 0;
-    try { next = Number(storage.getItem('invoice-update-next')); } catch {}
-    // Absurd future values should not permanently suppress checking.
-    if (automaticCheckDue(next)) void scan();
-  }
-  autoScan();
-  window.addEventListener('focus', autoScan);
-  setInterval(autoScan, DAY);
+  // Every process launch checks once. No previous-session cooldown suppresses it.
+  await scan(true);
 }
 
 if (typeof document !== 'undefined') void mountUpdater(document, window.invoiceDesktop);

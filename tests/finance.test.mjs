@@ -5,6 +5,17 @@ import {loadApp,importSynthetic} from './app-harness.mjs';
 const vat = (kind='增值税专用发票') => `电子发票（${kind}）\n项目名称 金额 税率/征收率 税额\n元件 100.00 13% 13.00\n精度5%\n合 计 ¥100.00 ¥13.00\n价税合计（小写）¥113.00`;
 const record = () => ({included:true,confirmed:true,amount:113,number:'11111111111111111111',date:'2026-11-01',buyer:'合成购买方',seller:'合成销售方',finance:extractFinance(vat(),113)});
 
+test('separate printed tax columns are recovered only when totals support that rate',()=>{
+ for(const row of ['13%','13% 13.00','*印制电路板*线路板 13% 13.00']){
+  const text=`电子发票（增值税专用发票）\n项目名称 税率 税额\n${row}\n合计金额：100.00 合计税额：13.00\n价税合计113.00`;
+  assert.deepEqual(extractFinance(text,113).rates,[13]);
+ }
+ const base='电子发票 税率 税额\n合计金额：100.00 合计税额：5.00\n';
+ assert.deepEqual(extractFinance(base+'精度 5%',105).rates,[]);
+ assert.deepEqual(extractFinance(base+'13%',105).rates,[]);
+ assert.deepEqual(extractFinance('电子发票 税率\n13%\n价税合计113.00',113).rates,[]);
+});
+
 test('financial extraction distinguishes special, ordinary, multiple rates, exemptions and incomplete tax evidence',()=>{
   const f=extractFinance(vat(),113);
   assert.equal(f.type,'special');assert.equal(f.net,100);assert.equal(f.tax,13);assert.deepEqual(f.rates,[13]);

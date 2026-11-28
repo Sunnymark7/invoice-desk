@@ -30,6 +30,14 @@ export function extractFinance(text, gross = null) {
     const n = Number(netMatch[1].replace(/\s/g,'')), t = Number(taxMatch[1].replace(/\s/g,''));
     if (Math.abs(cents(n+t)-cents(gross)) <= 2) { net=n; tax=t; }
   }
+  // A rate may occupy a separate PDF column. Accept a printed standalone rate
+  // only with a tax-rate heading and matching net/tax totals; never infer it.
+  if (!rates.length && /税\s*率|征\s*收\s*率/.test(text) && Number.isFinite(net) && net > 0 && Number.isFinite(tax)) {
+    const printed = [...text.matchAll(/^(?:[ \t]*\*[^*\n]+\*[^%\n]*[ \t]+)?[ \t]*(\d{1,2}(?:\.\d+)?)[ \t]*%[ \t]*(?:[¥￥]?-?\d+\.[ \t]*\d{2})?[ \t]*$/gm)]
+      .map(match => Number(match[1])).filter(rate => rate <= 100 && Math.abs(cents(net * rate / 100) - cents(tax)) <= 2);
+    const unique = [...new Set(printed)];
+    if (unique.length === 1) rates.push(unique[0]);
+  }
   const code = compact.match(/发票代码[:：]?(\d{10,12})(?!\d)/)?.[1] || '';
   const checkCode = compact.match(/校验码[:：]?(\d{6,20})(?!\d)/)?.[1] || '';
   return { type, rates, net, tax, exempt, code, checkCode, source: '票面提取', needsReview: type === 'unknown' || tax == null, transport: /铁路电子客票|航空运输电子客票|旅客运输|通行费|公路.*客票|水路.*客票/.test(compact), restricted: /餐饮服务|娱乐服务|居民日常服务|贷款服务|集体福利|个人消费/.test(compact) };
