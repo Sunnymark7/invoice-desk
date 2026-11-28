@@ -2,6 +2,9 @@
 if (window.__TAURI__?.core?.invoke) {
   window.invoiceDesktop = {
     nativeDrops: true,
+    async openOfficialVerification() {
+      return window.__TAURI__.core.invoke('open_official_verification');
+    },
     async onFilesDropped(onFiles, onHover, onError) {
       return window.__TAURI__.webview.getCurrentWebview().onDragDropEvent(async event => {
         const { type, paths } = event.payload;

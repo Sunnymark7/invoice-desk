@@ -2,6 +2,13 @@
 
 use base64::Engine;
 use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_opener::OpenerExt;
+
+#[tauri::command]
+fn open_official_verification(app: tauri::AppHandle) -> Result<(), String> {
+    app.opener().open_url("https://inv-veri.chinatax.gov.cn/fpcygzfw/national-invoice-check", None::<&str>)
+        .map_err(|error| error.to_string())
+}
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -35,7 +42,7 @@ async fn save_export(app: tauri::AppHandle, name: String, data_base64: String) -
         .and_then(|value| value.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    if !matches!(extension.as_str(), "pdf" | "csv") {
+    if !matches!(extension.as_str(), "pdf" | "csv" | "ofd") {
         return Err("不支持的导出格式".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
@@ -45,7 +52,7 @@ async fn save_export(app: tauri::AppHandle, name: String, data_base64: String) -
         let selected = app.dialog().file()
             .set_title("保存导出文件")
             .set_file_name(&name)
-            .add_filter(if extension == "pdf" { "PDF 文档" } else { "CSV 明细" }, &[&extension])
+            .add_filter(match extension.as_str() { "pdf" => "PDF 文档", "ofd" => "OFD 原文件", _ => "CSV 明细" }, &[&extension])
             .blocking_save_file();
         let Some(selected) = selected else { return Ok(None); };
         let mut target = selected.into_path().map_err(|error| error.to_string())?;
@@ -61,7 +68,8 @@ async fn save_export(app: tauri::AppHandle, name: String, data_base64: String) -
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![save_export, read_import_file])
+        .plugin(tauri_plugin_opener::Builder::new().open_js_links_on_click(false).build())
+        .invoke_handler(tauri::generate_handler![save_export, read_import_file, open_official_verification])
         .run(tauri::generate_context!())
         .expect("无法启动票据台");
 }

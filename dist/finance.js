@@ -40,9 +40,25 @@ export function financeKey(record) {
   return JSON.stringify([record.number,record.date,record.amount,record.seller,record.buyer,record.buyerTaxId,f.type,f.rates,f.net,f.tax,f.exempt]);
 }
 
+// Keep deduction keys compatible with existing drafts. Verification also binds to
+// the source and retained pages, plus identifiers used by the official portal.
+export function verificationKey(record) {
+  const f=record.finance||{};
+  return JSON.stringify([financeKey(record),f.code||'',f.checkCode||'',record.fileId||'',record.pages||[record.page]]);
+}
+
+export function verificationResult(record) {
+  const result=record.verification;
+  return result?.key===verificationKey(record) && ['consistent','inconsistent','notfound'].includes(result.result) ? result : null;
+}
+
+export function migrateVerification(record) {
+  if(record.verification?.key===financeKey(record))record.verification={...record.verification,key:verificationKey(record)};
+}
+
 export function verificationLabel(record) {
-  const result = record.verification;
-  if (!result || result.key !== financeKey(record)) return '未查验';
+  const result = verificationResult(record);
+  if (!result) return '未查验';
   return ({ consistent:'人工记录：官方信息一致', inconsistent:'人工记录：官方信息不一致', notfound:'人工记录：官方查无此票' })[result.result] || '未查验';
 }
 
@@ -50,7 +66,7 @@ export function financeAssessment(record, exportable = true) {
   const f = record.finance || {}, review = record.financeReview;
   if (!record.included || !Number.isFinite(record.amount) || !exportable || record.status === 'attachment') return { kind:'excluded', label:'附件 / 未计金额', candidate:null, confirmed:0 };
   const validReview = review?.key === financeKey(record);
-  if (record.verification?.key === financeKey(record) && ['inconsistent','notfound'].includes(record.verification.result)) return {kind:'review',label:'官方查验异常 · 待核定',candidate:null,confirmed:0};
+  if (['inconsistent','notfound'].includes(verificationResult(record)?.result)) return {kind:'review',label:'官方查验异常 · 待核定',candidate:null,confirmed:0};
   if (validReview && review.decision === 'no') return { kind:'no',label:'财务确认不抵扣',candidate:0,confirmed:0 };
   const mathOk = Number.isFinite(f.net) && Number.isFinite(f.tax) && f.net>=0 && f.tax>=0 && Math.abs(cents(f.net+f.tax)-cents(record.amount)) <= 2;
   const eligible = (!f.restricted || (review?.useConfirmed && review.note)) && (['special','rail','air'].includes(f.type) || (f.type === 'ordinary' && f.transport));
@@ -81,4 +97,19 @@ export function financeNeedsReview(record, exportable=true) {
   if(['review','candidate'].includes(a.kind))return true;
   const reviewed = record.financeReview?.key===financeKey(record) && ['no','deduct'].includes(record.financeReview.decision);
   return record.status==='review' && a.kind!=='excluded' && !reviewed;
+}
+
+// The original File is usable only if every source page belongs to this record.
+// Never reconstruct a signed electronic invoice from copied PDF pages.
+export function financeOriginalFile(record, units, files) {
+  if (!record) return null;
+  const pages=units.filter(unit=>unit.recordId===record.id);
+  if (!pages.length || pages.some(unit=>unit.fileId!==record.fileId)) return null;
+  const item=files.find(file=>file.id===record.fileId);
+  if(!item?.file || !['pdf','ofd'].includes(item.kind) || !item.pdfDoc) return null;
+  const total=item.pdfDoc.numPages;
+  if (!Number.isInteger(total) || total<1 || pages.length!==total || units.some(unit=>unit.fileId===item.id&&unit.recordId!==record.id)) return null;
+  const numbered=new Set(pages.map(unit=>unit.page));
+  for(let page=1;page<=total;page++)if(!numbered.has(page))return null;
+  return item.file;
 }

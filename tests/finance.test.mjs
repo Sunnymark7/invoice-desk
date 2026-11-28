@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {extractFinance,financeAssessment,financeKey,financialTotals,verificationLabel,financeNeedsReview} from '../dist/finance.js';
+import {extractFinance,financeAssessment,financeKey,financialTotals,verificationLabel,financeNeedsReview,verificationKey,migrateVerification,financeOriginalFile} from '../dist/finance.js';
 import {loadApp,importSynthetic} from './app-harness.mjs';
 const vat = (kind='增值税专用发票') => `电子发票（${kind}）\n项目名称 金额 税率/征收率 税额\n元件 100.00 13% 13.00\n精度5%\n合 计 ¥100.00 ¥13.00\n价税合计（小写）¥113.00`;
 const record = () => ({included:true,confirmed:true,amount:113,number:'11111111111111111111',date:'2026-11-01',buyer:'合成购买方',seller:'合成销售方',finance:extractFinance(vat(),113)});
@@ -31,11 +31,25 @@ test('ordinary invoices never become automatic deductions; candidate and finance
 
 test('verification is an explicit manual record and changes invalidate both tax review and verification',()=>{
   const r=record();r.financeReview={key:financeKey(r),decision:'deduct',amount:13};
-  assert.equal(verificationLabel(r),'未查验');r.verification={key:financeKey(r),result:'inconsistent'};
+  assert.equal(verificationLabel(r),'未查验');r.verification={key:financeKey(r),result:'inconsistent'};migrateVerification(r);
   assert.match(verificationLabel(r),/人工记录/);assert.equal(financeAssessment(r).confirmed,0);
   r.verification.result='consistent';assert.equal(financeAssessment(r).confirmed,13);
   r.buyer='更正抬头';assert.equal(verificationLabel(r),'未查验');assert.equal(financeAssessment(r).confirmed,0);
   r.finance.type='ordinary';r.finance.transport=true;assert.equal(financeAssessment(r).kind,'review');
+});
+
+test('verification identity includes retained pages, original source and official lookup codes',()=>{
+ const r={...record(),fileId:'source',pages:[1,2]};r.verification={key:verificationKey(r),result:'consistent'};
+ for(const next of [{...r,fileId:'replacement'},{...r,pages:[1]},{...r,finance:{...r.finance,checkCode:'123456'}},{...r,finance:{...r.finance,code:'1234567890'}}])assert.equal(verificationLabel(next),'未查验');
+});
+
+test('original file is available only for a complete standalone PDF or OFD',()=>{
+ const r={id:'r',fileId:'f'},file={name:'original.ofd'},item={id:'f',file,kind:'ofd',pdfDoc:{numPages:2}};
+ const units=[{recordId:'r',fileId:'f',page:1},{recordId:'r',fileId:'f',page:2}];
+ assert.equal(financeOriginalFile(r,units,[item]),file);
+ assert.equal(financeOriginalFile(r,units.slice(0,1),[item]),null);
+ assert.equal(financeOriginalFile(r,[units[0],{...units[1],recordId:'other'}],[item]),null);
+ assert.equal(financeOriginalFile(r,units,[{...item,kind:'image'}]),null);
 });
 
 test('saving a pending ordinary invoice does not silently clear its OCR review flag',()=>{

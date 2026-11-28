@@ -36,7 +36,7 @@ test('single invoice export copies only retained pages of the chosen invoice wit
  const app=loadApp();t.after(app.cleanup);const a=await importSynthetic(app,'a','11111111111111111111','10');await importSynthetic(app,'b','22222222222222222222','20');
  app.run('financeRecordId=state.records[0].id;state.units.push({...state.units[0],id:"page2",page:2});');
  const copied=[];app.context.window.PDFLib={PDFDocument:{create:async()=>({copyPages:async(_source,pages)=>{copied.push(...pages);return [{}];},addPage(){},save:async()=>new Uint8Array([1])}),load:async()=>({})}};
- await app.context.exportFinanceOriginal();assert.deepEqual(copied,[0,1]);assert.match(app.context.download.name,/11111111111111111111-官方查验用.pdf/);
+ await app.context.exportFinanceOriginal();assert.deepEqual(copied,[0,1]);assert.match(app.context.download.name,/11111111111111111111-票面副本.pdf/);
  assert.equal(app.run('totalAmount(countedRecords())'),30);assert.equal(app.run('state.records.length'),2);assert.equal(app.run('state.records[0].id'),a.id);
 });
 
@@ -44,6 +44,33 @@ test('local audit flags inconsistencies without asserting authenticity or changi
  const records=[{id:'a',number:'1',date:'',amount:113,included:true,finance:{type:'special',net:100,tax:12}},{id:'b',number:'1',finance:{type:'unknown'}}];
  const before=JSON.stringify(records),checks=auditInvoices(records);
  assert.ok(checks[0].issues.includes('本批票号重复'));assert.ok(checks[0].issues.some(s=>s.includes('不等于')));assert.equal(JSON.stringify(records),before);
+});
+
+test('official result is saved independently and requires explicit acknowledgment',async t=>{
+ const app=loadApp();t.after(app.cleanup);const r=await importSynthetic(app,'a','11111111111111111111','113.00');
+ app.run('financeRecordId=state.records[0].id');app.context.loadFinanceForm();
+ app.context.openVerificationResult();assert.equal(app.node('financeVerificationDialog').open,true);
+ app.node('financeVerified').value='consistent';app.context.updateVerificationAck();app.context.saveVerificationResult();
+ assert.equal(r.verification,undefined);assert.match(app.node('financeResultMessage').textContent,/官方平台/);
+ app.node('financeOfficialChecked').checked=true;app.context.saveVerificationResult();
+ assert.equal(app.node('financeVerificationDialog').open,false);assert.equal(r.verification.result,'consistent');
+ const savedAt=r.verification.checkedAt;app.node('financeDecision').value='pending';app.node('financeNote').value='人工备注';app.context.saveFinance();
+ assert.equal(r.verification.checkedAt,savedAt);
+ app.node('financeFilter').value='verified';assert.equal(app.context.financeVisibleRecords().length,1);
+ app.node('financeFilter').value='unverified';assert.equal(app.context.financeVisibleRecords().length,0);
+ app.node('financeFilter').value='all';
+ r.financeReview={key:app.context.financeKey(r),decision:'deduct',amount:13};
+ app.context.openVerificationResult();app.node('financeVerified').value='notfound';app.context.updateVerificationAck();app.node('financeOfficialChecked').checked=true;app.context.saveVerificationResult();
+ assert.equal(r.financeReview.decision,'pending');assert.equal(r.financeReview.amount,0);
+ app.context.openVerificationResult();app.node('financeVerified').value='unchecked';app.context.saveVerificationResult();assert.equal(r.verification,null);assert.equal(r.financeReview.decision,'pending');
+});
+
+test('standalone original downloads the untouched file bytes, not reconstructed pages',async t=>{
+ const app=loadApp();t.after(app.cleanup);await importSynthetic(app,'a','11111111111111111111');
+ const blob=new Blob(['original signature bytes'],{type:'application/pdf'});blob.name='actual.pdf';app.context.rawFile=blob;
+ app.run('financeRecordId=state.records[0].id;state.files[0].file=rawFile;state.files[0].pdfDoc={numPages:1};');
+ await app.context.downloadFinanceOriginal();assert.equal(app.context.download.blob,blob);assert.equal(await app.context.download.blob.text(),'original signature bytes');assert.equal(app.context.download.name,'actual.pdf');
+ app.context.download=null;app.run('state.files[0].pdfDoc.numPages=2;');await app.context.downloadFinanceOriginal();assert.equal(app.context.download,null);
 });
 
 test('deduction controls appear only when choosing a deduction without dropping their saved values',t=>{
