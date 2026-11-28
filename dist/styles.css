@@ -1453,8 +1453,11 @@ body.has-files #resultsPanel::after{position:absolute;right:28px;bottom:24px;wid
 .usage-chip:hover{background:#e7f4ed;border-color:#93bba7}.usage-chip:focus-visible{outline:3px solid #14865e;outline-offset:3px}
 .usage-chip[data-status="error"] strong{color:#85401b}.usage-chip[data-status="loading"] strong{color:#536e61}
 #usageDialog p{font-size:.875rem;line-height:1.7;overflow-wrap:anywhere}#usageDialog .finance-verify-note{font-size:.8125rem}
-.usage-corner{position:fixed;top:10px;right:24px;z-index:30;box-shadow:0 2px 10px #264c3b0b}
+.corner-tools{position:fixed;top:10px;right:24px;z-index:30;display:flex;gap:12px;align-items:center}
+.corner-tools>[hidden]{display:none}.corner-tools>a{text-decoration:none}.usage-corner{box-shadow:0 2px 10px #264c3b0b}
+#updateButton[data-available="true"]{color:#fff;background:#14865e;border-color:#14865e}
+.update-notes{white-space:pre-wrap;max-height:200px;overflow:auto;font-size:.875rem;line-height:1.6}.update-notes:empty{display:none}#updateProgress{width:100%;accent-color:#14865e}#updateDialog button[hidden]{display:none}
 /* Reserve the corner's row so it never overlays fixed tools or finance controls. */
 .shell,body.has-files .shell{padding-top:70px}
 .finance-page{top:64px}.finance-shell{height:calc(100dvh - 64px)}
-@media print{.usage-corner{display:none}.finance-page{top:0}.finance-shell{height:auto}}
+@media print{.corner-tools{display:none}.finance-page{top:0}.finance-shell{height:auto}}

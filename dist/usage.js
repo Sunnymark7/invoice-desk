@@ -1,4 +1,4 @@
-import { usageConfig } from './usage-config.js?v=20261128-visitors';
+import { usageConfig } from './usage-config.js?v=20261128-visitors-on';
 
 export function visitorCount(data) {
   const value = data?.busuanzi_today_uv;

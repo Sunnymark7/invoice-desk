@@ -2,6 +2,13 @@
 if (window.__TAURI__?.core?.invoke) {
   window.invoiceDesktop = {
     nativeDrops: true,
+    async version() { return window.__TAURI__.app.getVersion(); },
+    async checkUpdate() { return window.__TAURI__.core.invoke('check_update'); },
+    async installUpdate(version, onProgress) {
+      const channel = new window.__TAURI__.core.Channel();
+      channel.onmessage = onProgress;
+      return window.__TAURI__.core.invoke('install_update', { version, onProgress: channel });
+    },
     async openOfficialVerification() {
       return window.__TAURI__.core.invoke('open_official_verification');
     },

@@ -2,7 +2,7 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "票据台",
   "mainBinaryName": "invoice-desk",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "identifier": "com.invoicedesk.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -17,8 +17,16 @@
   },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": true,
     "targets": ["nsis"],
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"],
     "windows": { "nsis": { "languages": ["SimpChinese"], "displayLanguageSelector": false, "installMode": "currentUser" } }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDREOUM3NTQ5Njk3MURDRjgKUldUNDNIRnBTWFdjVFk4UmZUM3FtQXpuSFdOUjBrWUIxdkVreVJtV2tiaFQ0L214S2tzRTFjMUQK",
+      "endpoints": ["https://github.com/Sunnymark7/invoice-desk/releases/latest/download/latest.json"],
+      "windows": {"installMode": "passive"}
+    }
   }
 }

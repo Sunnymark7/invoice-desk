@@ -6,10 +6,10 @@
   <meta name="description" content="在浏览器本地识别、核对、汇总并合并 PDF 发票。">
   <title>票据台</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23151b2b'/%3E%3Cpath d='M19 13h26v38l-5-3-4 3-4-3-4 3-4-3-5 3V13Z' fill='%23f6f3eb'/%3E%3Cpath d='M25 23h14M25 31h14M25 39h8' stroke='%23e56f3e' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="./styles.css?v=20261128-visitors">
+  <link rel="stylesheet" href="./styles.css?v=20261128-updater">
 </head>
 <body>
-<button class="usage-chip usage-corner" type="button" data-usage-button><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3M16 5a3 3 0 0 1 0 6M17 14a5 5 0 0 1 4 5v2"/></svg><span>今日访客</span><strong data-usage-count>待开启</strong></button>
+<div class="corner-tools"><a id="desktopDownload" class="usage-chip" href="https://github.com/Sunnymark7/invoice-desk/releases/download/v0.3.0/invoice-desk_0.3.0_x64-setup.exe" target="_blank" rel="noopener noreferrer">下载 Windows 版</a><button id="updateButton" class="usage-chip" type="button" hidden>检查更新</button><button class="usage-chip usage-corner" type="button" data-usage-button><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3M16 5a3 3 0 0 1 0 6M17 14a5 5 0 0 1 4 5v2"/></svg><span>今日访客</span><strong data-usage-count>加载中</strong></button></div>
 <main class="shell">
     <section id="reviewView" class="app-view active" aria-label="票据整理">
       <section id="uploadPanel" class="upload-panel landing-panel" aria-labelledby="landingTitle">
@@ -238,6 +238,12 @@
     </form>
   </dialog>
 
+  <dialog id="updateDialog" class="finance-result-dialog" aria-labelledby="updateTitle">
+    <div class="finance-result-form"><header><h2 id="updateTitle">软件更新</h2></header><p id="updateStatus" role="status">准备检查更新</p><p id="updateNotes" class="update-notes"></p><progress id="updateProgress" max="100" aria-label="更新下载进度" hidden></progress>
+      <p class="finance-verify-note">发现新版后由你确认下载。安装会退出并重新打开票据台，安装前会先保存本机批次。</p>
+      <button id="updateCheck" class="secondary-button" type="button">检查更新</button><footer><button id="updateLater" class="secondary-button" type="button">稍后</button><button id="updateInstall" class="primary-button" type="button" hidden>下载并安装</button></footer>
+    </div>
+  </dialog>
   <dialog id="usageDialog" class="finance-result-dialog" aria-labelledby="usageTitle">
     <div class="finance-result-form"><header><h2 id="usageTitle">今日访客</h2><button id="usageClose" type="button" class="secondary-button" aria-label="关闭统计说明">×</button></header>
       <p id="usageMessage" role="status">统计尚未启用。</p>
@@ -255,8 +261,9 @@
 
   <script src="./vendor/pdf-lib.min.js"></script>
   <script src="./vendor/tesseract.min.js"></script>
-  <script src="./desktop.js?v=20261126-official-review"></script>
-  <script type="module" src="./app.js?v=20261126-official-review"></script>
-  <script type="module" src="./usage.js?v=20261128-visitors"></script>
+  <script src="./desktop.js?v=20261128-updater"></script>
+  <script type="module" src="./app.js?v=20261128-updater"></script>
+  <script type="module" src="./usage.js?v=20261128-visitors-on"></script>
+  <script type="module" src="./updater.js?v=20261128-updater"></script>
 </body>
 </html>

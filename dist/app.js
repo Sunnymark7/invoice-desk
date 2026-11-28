@@ -8,7 +8,7 @@ import { auditInvoices } from './audit-plugin.js?v=20261125-finance-page';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = './vendor/pdf.worker.min.mjs';
 
-const state = { files: [], records: [], units: [], skippedPages: 0, duplicatePages: 0, invoiceKeys: new Set(), busy: false, exporting: false, exportKind: '', restoring: false, demo: false, activeView: 'review' };
+const state = { files: [], records: [], units: [], skippedPages: 0, duplicatePages: 0, invoiceKeys: new Set(), busy: false, exporting: false, exportKind: '', restoring: false, updating: false, demo: false, activeView: 'review' };
 const canvasTasks = new WeakMap();
 const thumbnailCache = new Map();
 let sharedOcrWorker = null;
@@ -49,7 +49,7 @@ const previewState = { zoom: 1, x: 0, y: 0, dragging: false, startX: 0, startY: 
 const editPreviewState = { zoom: 1, x: 0, y: 0, dragging: false, startX: 0, startY: 0, originX: 0, originY: 0, rotation: 0 };
 const el = (id) => document.getElementById(id);
 const money = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const isLocked = () => state.busy || state.exporting || state.restoring;
+const isLocked = () => state.busy || state.exporting || state.restoring || state.updating;
 const dropZone = el('dropZone');
 const fileInput = el('fileInput');
 dropZone.addEventListener('click', event => { if (!isLocked() && event.target !== fileInput) fileInput.click(); });
@@ -977,7 +977,7 @@ function parsePages(pageTexts, source, fileId, pageMetas = [], pageIssues = [], 
     const scanned = !primary.trim();
     const review = scanned || amount == null || !seller || seller.includes('待核对') || !date || (requiresNumber && !number);
     records.push(makeRecord({
-      date, number, category, seller: seller || '销售方待核对', buyer, buyerTaxId, amount,
+      date, number, category, categorySource: '票面自动识别', seller: seller || '销售方待核对', buyer, buyerTaxId, amount,
       buyerSource: nativeBuyer.name ? '票面自动提取' : fallbackBuyer.name ? 'OCR 补充识别' : '',
       included: Number.isFinite(amount),
       status: review ? 'review' : 'ready',
@@ -1199,9 +1199,31 @@ function extractDate(text) {
   return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value ? value : '';
 }
 
+function invoiceServiceCategory(text) {
+  // Taxable service names take priority over hotel names in trip destinations,
+  // buyer names or remarks. Keep filenames out of this classifier.
+  const body = normalizeInvoiceText(text).split(/备\s*注|开\s*票\s*人/)[0].replace(/\s/g, '').replace(/[＊﹡∗]/g, '*');
+  const transport = /\*(?:交通)?运输服务\*|\*旅客运输服务\*|运输服务.{0,12}(?:客运服务|旅客运输|出租车|网约车)/.test(body);
+  const lodging = /\*(?:住宿服务|旅馆住宿服务)\*|\*生活服务\*(?:住宿|客房|房费)|住宿服务.{0,8}(?:住宿费|房费|客房)/.test(body);
+  if (transport && lodging) return '其他';
+  return transport ? '交通' : lodging ? '住宿' : '';
+}
+
+function recoverCategories(records, units) {
+  for (const record of records) {
+    if (record.confirmed || record.categorySource === '人工核对' || record.category !== '住宿') continue;
+    const text = units.filter(unit => unit.recordId === record.id).map(unit => unit.text || '').join('\n');
+    if (invoiceServiceCategory(text) === '交通') {
+      record.category = '交通'; record.categorySource = '票面自动识别';
+    }
+  }
+}
+
 function detectCategory(text, flightLike, boardingLike) {
   if (flightLike) return '机票';
   if (boardingLike) return '附件';
+  const service = invoiceServiceCategory(text);
+  if (service) return service;
   if (/金融服务|人身保险|保单号|保险服务/.test(text)) return '保险';
   if (/代订附加|服务包/.test(text)) return '其他';
   if (/航\s*空|机\s*票|飞\s*机\s*票|旅\s*客\s*运\s*输\s*电\s*子\s*客\s*票/.test(text)) return '机票';
@@ -2640,7 +2662,7 @@ function commitRecordChanges(record, values) {
   if (record.linkedInvoiceId) { next.linkOverride = true; next.linkedInvoiceId = ''; }
   const changedAmount = record.amount !== next.amount;
   if (next.buyer !== record.buyer || next.buyerTaxId !== record.buyerTaxId) { next.buyerSource = '人工修改'; next.buyerReviewedKey = ''; }
-  Object.assign(record, next, { status: next.included ? 'ready' : 'attachment', confirmed: true, reviewReason: '', amountSource: changedAmount ? '人工修改' : record.amountSource || '票面自动提取' });
+  Object.assign(record, next, { status: next.included ? 'ready' : 'attachment', confirmed: true, categorySource: '人工核对', reviewReason: '', amountSource: changedAmount ? '人工修改' : record.amountSource || '票面自动提取' });
   reconcileFlightAmounts();
   rebuildInvoiceKeys();
   return { ok: true };
@@ -3363,6 +3385,7 @@ async function restoreLocalDraft() {
     state.records = draft.records || [];
     state.records.forEach(migrateVerification);
     state.units = draft.units || [];
+    recoverCategories(state.records, state.units);
     recoverBuyerFields(state.records, state.units);
     state.duplicatePages = draft.duplicatePages || 0;
     state.skippedPages = draft.skippedPages || 0;
@@ -3435,6 +3458,29 @@ function toast(message) {
   node.append(close); node.classList.add('show'); clearTimeout(toast.timer);
   toast.timer = setTimeout(() => node.classList.remove('show'), 2600);
 }
+
+async function prepareDesktopUpdate() {
+  if (isLocked() || previewDirty || financeDirty || ['previewDialog','editDialog','buyerCheckDialog','detailsDialog','financeVerificationDialog'].some(id => el(id).open)) {
+    throw new Error('请先保存修改、关闭核对窗口，并等待识别或导出结束');
+  }
+  state.updating = true;
+  clearTimeout(draftTimer);
+  render();
+  const unlock = () => { state.updating = false; render(); };
+  try {
+    await draftWrites;
+    if (state.files.length && !state.demo) {
+      draftWrites = saveDraft(captureDraft());
+      await draftWrites;
+      draftDirty = false;
+    } else if (draftDirty) throw new Error('草稿尚未保存，请稍后重试');
+    return unlock;
+  } catch {
+    unlock();
+    throw new Error('本地草稿未能保存，请先导出票据，再尝试更新');
+  }
+}
+window.invoicePrepareUpdate = prepareDesktopUpdate;
 
 // Bootstrap after listeners are ready. A pending restore locks batch mutations.
 applyViewScale(viewScale, false);
