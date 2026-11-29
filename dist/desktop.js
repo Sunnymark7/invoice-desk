@@ -3,6 +3,10 @@ if (window.__TAURI__?.core?.invoke) {
   window.invoiceDesktop = {
     nativeDrops: true,
     async version() { return window.__TAURI__.app.getVersion(); },
+    async verificationConfigured(){return window.__TAURI__.core.invoke('verification_configured');},
+    async configureVerification(key){return window.__TAURI__.core.invoke('configure_verification',{key});},
+    async cachedVerifications(invoices){return window.__TAURI__.core.invoke('cached_verifications',{invoices});},
+    async verifyInvoice(invoice){return window.__TAURI__.core.invoke('verify_invoice',{invoice});},
     async checkUpdate() { return window.__TAURI__.core.invoke('check_update'); },
     async installUpdate(version, onProgress) {
       const channel = new window.__TAURI__.core.Channel();

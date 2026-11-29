@@ -4,6 +4,7 @@ use base64::Engine;
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 mod updates;
+mod verification;
 
 #[tauri::command]
 fn open_official_verification(app: tauri::AppHandle) -> Result<(), String> {
@@ -72,7 +73,7 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updates::Updates::default())
         .plugin(tauri_plugin_opener::Builder::new().open_js_links_on_click(false).build())
-        .invoke_handler(tauri::generate_handler![save_export, read_import_file, open_official_verification, updates::check_update, updates::install_update])
+        .invoke_handler(tauri::generate_handler![save_export, read_import_file, open_official_verification, updates::check_update, updates::install_update, verification::verification_configured, verification::configure_verification, verification::cached_verifications, verification::verify_invoice])
         .run(tauri::generate_context!())
         .expect("无法启动票据台");
 }

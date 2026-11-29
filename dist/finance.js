@@ -1,4 +1,4 @@
-// Local invoice evidence and financial review. No tax-service requests are made.
+// Local evidence, cached desktop verification and independent deduction review.
 export const invoiceTypeLabels = { special: '增值税专用发票', ordinary: '普通发票', rail: '铁路电子客票', air: '航空电子客票', other: '其他票据', unknown: '票种待核对' };
 const cents = n => Math.round(n * 100);
 const normalized = value => String(value || '').normalize('NFKC').replace(/[ \t]+/g, ' ');
@@ -56,6 +56,8 @@ export function verificationKey(record) {
 }
 
 export function verificationResult(record) {
+  const api=apiVerification(record);
+  if(api) return api;
   const result=record.verification;
   return result?.key===verificationKey(record) && ['consistent','inconsistent','notfound'].includes(result.result) ? result : null;
 }
@@ -65,16 +67,42 @@ export function migrateVerification(record) {
 }
 
 export function verificationLabel(record) {
+  if(isFinanceAttachment(record))return '辅助凭证 · 无需查验';
   const result = verificationResult(record);
   if (!result) return '未查验';
+  if(result.source==='lemon')return ({consistent:'查验信息一致',inconsistent:'查验异常 · 请复核',notfound:'查无此票 · 请复核',uncertain:'结果未确认',service_error:'查验未完成',retrieved:'已取回 · 待比对'})[result.result]||'结果未确认';
   return ({ consistent:'人工记录：官方信息一致', inconsistent:'人工记录：官方信息不一致', notfound:'人工记录：官方查无此票' })[result.result] || '未查验';
+}
+
+export const isFinanceAttachment = r => r?.status==='attachment'||r?.category==='附件';
+export function apiIdentity(r){
+  const n=String(r?.number||'').trim(),c=String(r?.finance?.code||'').trim();
+  return /^\d{20}$/.test(n)?`digital:${n}`:/^\d{8}$/.test(n)&&/^(?:\d{10}|\d{12})$/.test(c)?`paper:${c}:${n}`:'';
+}
+export function verificationRequest(r){
+  if(isFinanceAttachment(r))throw Error('辅助凭证不参与发票查验');
+  if(!apiIdentity(r))throw Error('请先核对票号；8 位票号还需要发票代码');
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(r.date||'')||!Number.isFinite(r.amount))throw Error('请先核对开票日期和价税合计');
+  return {number:String(r.number).trim(),code:r.finance?.code||'',date:r.date,gross:r.amount.toFixed(2),net:Number.isFinite(r.finance?.net)?r.finance.net.toFixed(2):'',checkCode:r.finance?.checkCode||''};
+}
+export function apiVerification(r){
+  const a=r?.apiReceipt;if(!a||a.identity!==apiIdentity(r)||isFinanceAttachment(r))return null;
+  let result=a.status;
+  if(result==='retrieved'){
+    const f=a.fields||{},norm=s=>String(s||'').normalize('NFKC').replace(/\s/g,'');
+    const amount=s=>/^-?\d+(?:\.\d{1,2})?$/.test(String(s))?Math.round(Number(s)*100):null;
+    const gross=amount(f.gross), mismatched=(f.number&&norm(f.number)!==norm(r.number))||(f.code&&r.number.length===8&&norm(f.code)!==norm(r.finance?.code))||(gross!==null&&gross!==Math.round(r.amount*100))||['buyer','buyerTaxId','seller'].some(k=>f[k]&&r[k]&&norm(f[k])!==norm(r[k]))||(f.date&&String(f.date).slice(0,10).replace(/\D/g,'')!==String(r.date).replace(/\D/g,''));
+    result=['02','03'].includes(a.invoiceStatus)||mismatched?'inconsistent':f.number&&gross!==null&&Number.isFinite(r.amount)?'consistent':'retrieved';
+  }
+  return {result,source:'lemon',checkedAt:new Date(a.checkedAt*1000).toISOString(),receipt:a};
 }
 
 export function financeAssessment(record, exportable = true) {
   const f = record.finance || {}, review = record.financeReview;
-  if (!record.included || !Number.isFinite(record.amount) || !exportable || record.status === 'attachment') return { kind:'excluded', label:'附件 / 未计金额', candidate:null, confirmed:0 };
+  if (isFinanceAttachment(record))return {kind:'excluded',label:'辅助凭证 · 不参与抵扣',candidate:null,confirmed:0};
+  if (!record.included || !Number.isFinite(record.amount) || !exportable) return { kind:'excluded', label:!exportable?'原票不可用 · 待补充':!record.included?'未计报销 · 不参与抵扣':'金额未识别 · 待核对', candidate:null, confirmed:0 };
   const validReview = review?.key === financeKey(record);
-  if (['inconsistent','notfound'].includes(verificationResult(record)?.result)) return {kind:'review',label:'官方查验异常 · 待核定',candidate:null,confirmed:0};
+  if (['inconsistent','notfound'].includes(verificationResult(record)?.result)) return {kind:'review',label:'查验异常 · 待核定',candidate:null,confirmed:0};
   if (validReview && review.decision === 'no') return { kind:'no',label:'财务确认不抵扣',candidate:0,confirmed:0 };
   const mathOk = Number.isFinite(f.net) && Number.isFinite(f.tax) && f.net>=0 && f.tax>=0 && Math.abs(cents(f.net+f.tax)-cents(record.amount)) <= 2;
   const eligible = (!f.restricted || (review?.useConfirmed && review.note)) && (['special','rail','air'].includes(f.type) || (f.type === 'ordinary' && f.transport));

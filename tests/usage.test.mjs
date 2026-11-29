@@ -10,10 +10,11 @@ test('daily visitor parsing accepts only nonnegative safe integers, including ze
   for (const value of [0,12,'24']) assert.equal(visitorCount({busuanzi_today_uv:value}), Number(value));
   for (const value of [null,undefined,'',-1,'1.5','12 people',Infinity,Number.MAX_SAFE_INTEGER+1,{},true]) assert.throws(() => visitorCount({busuanzi_today_uv:value}));
 });
-test('only the configured production web path can count', () => {
+test('desktop shares the canonical website counter; local web previews are excluded', () => {
   assert.equal(canCount(config,{origin:config.origin,pathname:config.path}),true);
   assert.equal(canCount({...config,enabled:false},{origin:config.origin,pathname:config.path}),false);
-  assert.equal(canCount(config,{origin:config.origin,pathname:config.path},true),false);
+  assert.equal(canCount(config,{origin:'http://tauri.localhost',pathname:'/'},true),true);
+  assert.equal(canCount({...config,enabled:false},{origin:'http://tauri.localhost',pathname:'/'},true),false);
   assert.equal(canCount(config,{origin:'http://localhost:4173',pathname:config.path}),false);
   assert.equal(canCount(config,{origin:config.origin,pathname:'/another-project/'}),false);
 });

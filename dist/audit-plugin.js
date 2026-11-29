@@ -4,6 +4,7 @@ export function auditInvoices(records, isExportable=()=>true) {
   for(const r of records)if(r.number&&r.status!=='attachment')counts.set(r.number,(counts.get(r.number)||0)+1);
   return records.map(r=>{
     const issues=[],f=r.finance||{};
+    if(r.status==='attachment'||r.category==='附件')return {id:r.id,issues:isExportable(r)?[]:['辅助凭证原件缺失']};
     if(!isExportable(r))issues.push('原始票面缺失');
     if(!r.number)issues.push('发票号码缺失');else if(counts.get(r.number)>1)issues.push('本批票号重复');
     if(!r.date)issues.push('开票日期缺失');

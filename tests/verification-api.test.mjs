@@ -1,0 +1,53 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {apiIdentity,apiVerification,verificationRequest,verificationLabel,financeAssessment,financeKey} from '../dist/finance.js';
+import {auditInvoices} from '../dist/audit-plugin.js';
+import {loadApp,importSynthetic} from './app-harness.mjs';
+const record=()=>({id:'invoice',number:'12345678901234567890',date:'2026-11-29',amount:113,buyer:'测试购买方',buyerTaxId:'123456789012345678',seller:'测试销售方',included:true,finance:{type:'special',code:'',net:100,tax:13,rates:[13]}});
+const receipt=(r,status='retrieved')=>({identity:apiIdentity(r),status,message:'合成响应',checkedAt:1795900000,invoiceStatus:'01',fields:{number:r.number,gross:'113.00',buyer:r.buyer,buyerTaxId:r.buyerTaxId,seller:r.seller},stopBatch:false});
+
+test('cache identity survives file, page, date and amount changes but distinguishes paper codes',()=>{
+ const r=record();assert.equal(apiIdentity(r),apiIdentity({...r,date:'2026-01-01',amount:115,fileId:'replacement',pages:[1,2]}));
+ assert.equal(apiIdentity({...r,number:'12345678'}),'');
+ assert.notEqual(apiIdentity({...r,number:'12345678',finance:{code:'1234567890'}}),apiIdentity({...r,number:'12345678',finance:{code:'1234567891'}}));
+ const request=verificationRequest(r);assert.equal(request.net,'100.00');assert.equal(request.gross,'113.00');
+ assert.throws(()=>verificationRequest({...r,status:'attachment'}),/辅助凭证/);
+});
+test('API results are compared again after edits without discarding the receipt',()=>{
+ const r=record();r.apiReceipt=receipt(r);assert.equal(apiVerification(r).result,'consistent');
+ r.amount=114;assert.equal(apiVerification(r).result,'inconsistent');r.amount=113;
+ r.buyer='另一抬头';assert.equal(apiVerification(r).result,'inconsistent');
+ r.apiReceipt.fields.buyer=r.buyer;r.apiReceipt.invoiceStatus='02';assert.equal(apiVerification(r).result,'inconsistent');
+ r.apiReceipt.invoiceStatus='03';assert.equal(apiVerification(r).result,'inconsistent');
+ r.financeReview={key:financeKey(r),decision:'deduct',amount:13};assert.equal(financeAssessment(r).confirmed,0);
+});
+test('empty or failed service data cannot claim authenticity, and labels retain the distinction from manual results',()=>{
+ const r=record();r.apiReceipt={...receipt(r),fields:{}};assert.equal(apiVerification(r).result,'retrieved');
+ for(const status of ['uncertain','service_error','notfound']){r.apiReceipt=receipt(r,status);assert.equal(apiVerification(r).result,status);assert.doesNotMatch(verificationLabel(r),/信息一致|假票/);}
+ r.number='00000000000000000001';assert.equal(apiVerification(r),null);
+});
+test('attachments have a dedicated filter and do not accumulate invoice missing-field warnings',async t=>{
+ const app=loadApp();t.after(app.cleanup);const r=await importSynthetic(app,'a','12345678901234567890','113.00');
+ const attachment={id:'attachment',status:'attachment',category:'附件',source:'行程校验单.pdf',included:false,finance:{type:'other'}};
+ app.context.attachment=attachment;app.run('state.records.push(attachment)');
+ assert.equal(auditInvoices([attachment])[0].issues.length,0);assert.equal(financeAssessment(attachment).label,'辅助凭证 · 不参与抵扣');
+ app.node('financeFilter').value='unverified';assert.equal(app.context.financeVisibleRecords().length,1);
+ app.node('financeFilter').value='attachments';assert.equal(app.context.financeVisibleRecords()[0].id,'attachment');
+ app.run("financeRecordId='attachment'");app.context.loadFinanceForm();assert.equal(app.node('financeVerificationSection').hidden,true);assert.equal(app.node('financeSaveButton').hidden,true);
+ await app.context.exportFinanceCsv();assert.match(await app.context.download.blob.text(),/辅助凭证/);
+});
+test('batch calls once per invoice, skips attachments/manual/cached items, and persists API evidence in the draft',async t=>{
+ const app=loadApp();t.after(app.cleanup);const r=await importSynthetic(app,'a','12345678901234567890','113.00');r.finance={type:'special',net:100,tax:13};
+ app.context.r=r;app.run("state.records.push({...r,id:'duplicate',fileId:'another'});state.records.push({id:'attachment',status:'attachment',finance:{}});financeRecordId=r.id");
+ let calls=0;const results=[];
+ app.context.window.invoiceDesktop={verificationConfigured:async()=>true,cachedVerifications:async()=>results,verifyInvoice:async request=>{calls++;assert.equal(app.run('isLocked()'),true);const a=receipt(r);results.push(a);return a;}};
+ await app.context.runApiVerification(true);assert.equal(calls,1);assert.equal(app.run('isLocked()'),false);assert.equal(app.context.captureDraft().records[0].apiReceipt.status,'retrieved');
+ app.context.loadFinanceForm();assert.equal(app.node('financeProgress').hidden,true);assert.equal(app.node('financeApiVerify').hidden,true);assert.match(app.node('financeApiOutcome').textContent,/信息一致/);
+ await app.context.runApiVerification(true);assert.equal(calls,1);assert.match(app.node('financeMessage').textContent,/没有可提交/);
+});
+test('batch stops after a service permission failure and dirty fields prevent all submissions',async t=>{
+ const app=loadApp();t.after(app.cleanup);const r=await importSynthetic(app,'a','12345678901234567890','113.00');await importSynthetic(app,'b','12345678901234567891','114.00');
+ let calls=0;const saved=[];app.context.window.invoiceDesktop={verificationConfigured:async()=>true,cachedVerifications:async()=>saved,verifyInvoice:async()=>{calls++;const a={...receipt(r,'service_error'),stopBatch:true};saved.push(a);return a;}};
+ app.run('financeDirty=true');await app.context.runApiVerification(true);assert.equal(calls,0);
+ app.run('financeDirty=false');await app.context.runApiVerification(true);assert.equal(calls,1);assert.match(app.node('financeProgress').textContent,/停止后续/);
+});

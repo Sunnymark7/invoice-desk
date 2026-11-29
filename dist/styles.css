@@ -1461,3 +1461,23 @@ body.has-files #resultsPanel::after{position:absolute;right:28px;bottom:24px;wid
 .shell,body.has-files .shell{padding-top:70px}
 .finance-page{top:64px}.finance-shell{height:calc(100dvh - 64px)}
 @media print{.corner-tools{display:none}.finance-page{top:0}.finance-shell{height:auto}}
+.finance-api-panel{display:flex;align-items:center;gap:12px;padding:12px 24px;background:#eaf6f1;border-top:1px solid #d4e8df;flex:none}
+.finance-api-panel[hidden],.finance-api-result[hidden],.finance-attachment-notice[hidden],#financeInvoiceControls[hidden]{display:none}
+.finance-api-panel>div{display:grid;gap:4px;flex:1;min-width:0}.finance-api-panel strong{font-size:.9375rem;color:#235746}.finance-api-panel span{font-size:.8125rem;color:#456355}
+.finance-api-panel button{min-height:44px;padding:10px 16px;font-size:.875rem;white-space:nowrap}
+.finance-api-verify{width:100%;min-height:46px!important;font-size:.9375rem!important}
+.finance-api-result{padding:10px 12px;background:white;border:1px solid #d6e6de;border-radius:8px;margin:10px 0;user-select:text}.finance-api-result>p{margin:0 0 8px;line-height:1.6}.finance-api-result summary,.finance-manual-verification summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:pointer}
+.finance-api-result .finance-verification-fields{margin:10px 0}.finance-api-result .finance-verification-fields>div{grid-template-columns:95px minmax(0,1fr)}
+.finance-attachment-notice{padding:16px;border:1px solid #cfe0e7;background:#f0f6f8;color:#365563;border-radius:10px;font-size:.9375rem;line-height:1.7}
+.verification-badge[data-result="uncertain"],.verification-badge[data-result="service_error"],.verification-badge[data-result="retrieved"]{background:#fff1d9;color:#775015}.verification-badge[data-result="attachment"]{background:#eaf1f4;color:#3a5b6b}
+#financeApiDialog input{width:100%;min-height:46px;padding:10px 12px;border:1px solid #b8cec2;border-radius:8px;font:inherit}#financeApiDialog a{color:#196456;text-decoration:underline;text-underline-offset:3px}#financeApiConfigMessage{color:#a13f27;min-height:1.4em}
+.finance-row:disabled{opacity:.75;cursor:wait}.finance-progress{max-height:72px;overflow:auto}
+.feature-guide-dialog{width:min(620px,calc(100vw - 48px));max-height:80dvh;overflow:auto;border:1px solid #d5e6dd;border-radius:16px;padding:24px;color:var(--ink);box-shadow:0 18px 70px #183e3026}
+.feature-guide-dialog::backdrop{background:#18362e66}.feature-guide-dialog header{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:16px}.feature-guide-dialog h2{font-size:1.25rem;margin:0}.feature-guide-dialog dl{display:grid;gap:16px;margin:0}.feature-guide-dialog dt{font-weight:700;color:#2c5848;margin-bottom:5px}.feature-guide-dialog dd{margin:0;color:#4b6358;line-height:1.7;font-size:.9375rem}
+#financeApiToolsButton{margin-left:auto}#financeApiToolsButton:not([hidden])+button{margin-left:0}
+.finance-api-outcome{display:block;font-size:1.125rem;line-height:1.4;color:#306852;margin-bottom:6px}.finance-api-outcome::before{content:'✓';display:inline-grid;place-items:center;width:28px;height:28px;margin-right:8px;border-radius:50%;background:#e0f0e7;color:#267249;font-size:1rem}
+.finance-api-result[data-result="inconsistent"] .finance-api-outcome,.finance-api-result[data-result="notfound"] .finance-api-outcome,.finance-api-result[data-result="uncertain"] .finance-api-outcome,.finance-api-result[data-result="service_error"] .finance-api-outcome{color:#87501d}
+.finance-api-result:not([data-result="consistent"]) .finance-api-outcome::before{content:'!';color:#87501d;background:#fff0d9}
+.finance-api-cached{font-size:.8125rem;color:#526b5e;display:block;margin-bottom:4px}.finance-api-result>p{font-size:.875rem;line-height:1.7;color:#3f5d4e}
+@media(min-width:1151px){.finance-body{grid-template-columns:250px minmax(0,1fr) 410px}}
+@media(min-width:1600px){.finance-body{grid-template-columns:280px minmax(0,1fr) 450px}}

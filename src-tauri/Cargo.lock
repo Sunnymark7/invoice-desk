@@ -1819,11 +1819,14 @@ dependencies = [
 
 [[package]]
 name = "invoice-desk"
-version = "0.3.2"
+version = "0.4.1"
 dependencies = [
  "base64 0.22.1",
+ "reqwest",
+ "rustls",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",

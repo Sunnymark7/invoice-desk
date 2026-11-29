@@ -9,7 +9,7 @@ export function visitorCount(data) {
 }
 
 export function canCount(config, location, desktop = false) {
-  return config.enabled === true && !desktop && location.origin === config.origin && location.pathname === config.path;
+  return config.enabled === true && (desktop || (location.origin === config.origin && location.pathname === config.path));
 }
 
 export function usageDay(now = Date.now()) {
@@ -71,7 +71,7 @@ export function mountVisitors(doc, config, location, desktop = false) {
   }
   else {
     display(config.enabled ? '不参与统计' : '待开启', 'inactive');
-    message.textContent = config.enabled ? '本机预览和桌面端不计入线上访客。' : '统计尚未启用，当前没有向统计服务发送请求。';
+    message.textContent = config.enabled ? '本机网页预览不计入线上访客。' : '统计尚未启用，当前没有向统计服务发送请求。';
   }
 }
 

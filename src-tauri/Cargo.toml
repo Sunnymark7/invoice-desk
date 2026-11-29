@@ -1,6 +1,6 @@
 [package]
 name = "invoice-desk"
-version = "0.3.2"
+version = "0.4.1"
 authors = ["Ysneuro"]
 description = "Local invoice review and export workspace"
 edition = "2021"
@@ -17,3 +17,6 @@ tauri-plugin-updater = "=2.14.1"
 base64 = "=0.22.1"
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.151"
+reqwest = { version = "=0.13.5", default-features = false, features = ["json", "rustls-no-provider"] }
+sha2 = "=0.10.9"
+rustls = { version = "=0.23.46", default-features = false, features = ["ring"] }
