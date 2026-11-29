@@ -82,19 +82,53 @@ export function apiIdentity(r){
 export function verificationRequest(r){
   if(isFinanceAttachment(r))throw Error('辅助凭证不参与发票查验');
   if(!apiIdentity(r))throw Error('请先核对票号；8 位票号还需要发票代码');
-  if(!/^\d{4}-\d{2}-\d{2}$/.test(r.date||'')||!Number.isFinite(r.amount))throw Error('请先核对开票日期和价税合计');
-  return {number:String(r.number).trim(),code:r.finance?.code||'',date:r.date,gross:r.amount.toFixed(2),net:Number.isFinite(r.finance?.net)?r.finance.net.toFixed(2):'',checkCode:r.finance?.checkCode||''};
+  const {date,amount}=r,{code='',checkCode='',net}=r.finance||{};
+  const parsed=new Date(date+'T00:00:00Z');
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(date||'')||+date.slice(0,4)<1900||+date.slice(0,4)>2199||!Number.isFinite(+parsed)||parsed.toISOString().slice(0,10)!==date)throw Error('请先核对开票日期');
+  const gross=Number.isFinite(amount)?amount.toFixed(2):'', netValue=Number.isFinite(net)?net.toFixed(2):'';
+  const money=/^-?\d{1,12}\.\d{2}$/;
+  if(!money.test(gross)||(netValue&&!money.test(netValue)))throw Error('请先核对价税合计和不含税金额');
+  if(checkCode&&!/^\d{6,20}$/.test(checkCode))throw Error('请先核对校验码（6–20 位数字）');
+  return {number:String(r.number).trim(),code:String(code||'').trim(),date,gross,net:netValue,checkCode:String(checkCode||'')};
 }
+
+// Count records once, but submit only one valid request per invoice identity.
+export function planVerification(records, selected=records){
+  const handled=new Set(records.filter(r=>!isFinanceAttachment(r)&&verificationResult(r)).map(apiIdentity).filter(Boolean));
+  const counts={handled:0,attachments:0,invalid:0,duplicates:0}, jobs=[], invalid=new Map(), seen=new Set();
+  for(const r of selected){
+    const identity=apiIdentity(r);
+    if(isFinanceAttachment(r)){counts.attachments++;continue;}
+    if(handled.has(identity)||verificationResult(r)){counts.handled++;continue;}
+    if(seen.has(identity)){counts.duplicates++;continue;}
+    try{jobs.push({identity,request:verificationRequest(r)});seen.add(identity);}
+    catch(error){invalid.set(r,error.message);}
+  }
+  for(const r of invalid.keys()){
+    if(seen.has(apiIdentity(r))){invalid.delete(r);counts.duplicates++;}
+    else counts.invalid++;
+  }
+  return {jobs,counts,invalid,skipped:selected.length-jobs.length};
+}
+
 export function apiVerification(r){
   const a=r?.apiReceipt;if(!a||a.identity!==apiIdentity(r)||isFinanceAttachment(r))return null;
   let result=a.status;
+  const differences=[];
   if(result==='retrieved'){
     const f=a.fields||{},norm=s=>String(s||'').normalize('NFKC').replace(/\s/g,'');
     const amount=s=>/^-?\d+(?:\.\d{1,2})?$/.test(String(s))?Math.round(Number(s)*100):null;
-    const gross=amount(f.gross), mismatched=(f.number&&norm(f.number)!==norm(r.number))||(f.code&&r.number.length===8&&norm(f.code)!==norm(r.finance?.code))||(gross!==null&&gross!==Math.round(r.amount*100))||['buyer','buyerTaxId','seller'].some(k=>f[k]&&r[k]&&norm(f[k])!==norm(r[k]))||(f.date&&String(f.date).slice(0,10).replace(/\D/g,'')!==String(r.date).replace(/\D/g,''));
-    result=['02','03'].includes(a.invoiceStatus)||mismatched?'inconsistent':f.number&&gross!==null&&Number.isFinite(r.amount)?'consistent':'retrieved';
+    const compare=(key,label,local,mismatch)=>{if(mismatch)differences.push({label,local,remote:f[key]});};
+    const gross=amount(f.gross);
+    compare('number','发票号码',r.number,f.number&&norm(f.number)!==norm(r.number));
+    compare('code','发票代码',r.finance?.code,f.code&&String(r.number).trim().length===8&&norm(f.code)!==norm(r.finance?.code));
+    compare('gross','价税合计',r.amount,gross!==null&&gross!==Math.round(r.amount*100));
+    for(const [key,label] of [['buyer','购买方'],['buyerTaxId','购买方税号'],['seller','销售方']])compare(key,label,r[key],f[key]&&r[key]&&norm(f[key])!==norm(r[key]));
+    compare('date','开票日期',r.date,f.date&&String(f.date).slice(0,10).replace(/\D/g,'')!==String(r.date).replace(/\D/g,''));
+    result=['02','03'].includes(a.invoiceStatus)||differences.length?'inconsistent':f.number&&gross!==null&&Number.isFinite(r.amount)?'consistent':'retrieved';
   }
-  return {result,source:'lemon',checkedAt:new Date(a.checkedAt*1000).toISOString(),receipt:a};
+  const checkedAt=new Date(a.checkedAt*1000);
+  return {result,source:'lemon',checkedAt:Number.isFinite(+checkedAt)?checkedAt.toISOString():'',receipt:a,differences};
 }
 
 export function financeAssessment(record, exportable = true) {

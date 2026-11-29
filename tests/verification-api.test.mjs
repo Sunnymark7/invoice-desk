@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {apiIdentity,apiVerification,verificationRequest,verificationLabel,financeAssessment,financeKey} from '../dist/finance.js';
+import {apiIdentity,apiVerification,verificationRequest,verificationLabel,financeAssessment,financeKey,verificationKey,planVerification} from '../dist/finance.js';
 import {auditInvoices} from '../dist/audit-plugin.js';
 import {loadApp,importSynthetic} from './app-harness.mjs';
 const record=()=>({id:'invoice',number:'12345678901234567890',date:'2026-11-29',amount:113,buyer:'测试购买方',buyerTaxId:'123456789012345678',seller:'测试销售方',included:true,finance:{type:'special',code:'',net:100,tax:13,rates:[13]}});
@@ -15,7 +15,7 @@ test('cache identity survives file, page, date and amount changes but distinguis
 });
 test('API results are compared again after edits without discarding the receipt',()=>{
  const r=record();r.apiReceipt=receipt(r);assert.equal(apiVerification(r).result,'consistent');
- r.amount=114;assert.equal(apiVerification(r).result,'inconsistent');r.amount=113;
+ r.amount=114;assert.equal(apiVerification(r).result,'inconsistent');assert.deepEqual(apiVerification(r).differences,[{label:'价税合计',local:114,remote:'113.00'}]);r.amount=113;
  r.buyer='另一抬头';assert.equal(apiVerification(r).result,'inconsistent');
  r.apiReceipt.fields.buyer=r.buyer;r.apiReceipt.invoiceStatus='02';assert.equal(apiVerification(r).result,'inconsistent');
  r.apiReceipt.invoiceStatus='03';assert.equal(apiVerification(r).result,'inconsistent');
@@ -34,20 +34,45 @@ test('attachments have a dedicated filter and do not accumulate invoice missing-
  app.node('financeFilter').value='unverified';assert.equal(app.context.financeVisibleRecords().length,1);
  app.node('financeFilter').value='attachments';assert.equal(app.context.financeVisibleRecords()[0].id,'attachment');
  app.run("financeRecordId='attachment'");app.context.loadFinanceForm();assert.equal(app.node('financeVerificationSection').hidden,true);assert.equal(app.node('financeSaveButton').hidden,true);
- await app.context.exportFinanceCsv();assert.match(await app.context.download.blob.text(),/辅助凭证/);
+ await app.context.exportFinanceCsv();assert.match(await app.context.download.blob.text(),/辅助凭证/);assert.match(app.node('financeMessage').textContent,/已导出/);
 });
 test('batch calls once per invoice, skips attachments/manual/cached items, and persists API evidence in the draft',async t=>{
  const app=loadApp();t.after(app.cleanup);const r=await importSynthetic(app,'a','12345678901234567890','113.00');r.finance={type:'special',net:100,tax:13};
  app.context.r=r;app.run("state.records.push({...r,id:'duplicate',fileId:'another'});state.records.push({id:'attachment',status:'attachment',finance:{}});financeRecordId=r.id");
  let calls=0;const results=[];
  app.context.window.invoiceDesktop={verificationConfigured:async()=>true,cachedVerifications:async()=>results,verifyInvoice:async request=>{calls++;assert.equal(app.run('isLocked()'),true);const a=receipt(r);results.push(a);return a;}};
+ await app.context.hydrateApiVerification();
+ app.node('financeFilter').value='attachments';app.context.renderFinanceBatchPlan();
+ assert.equal(app.node('financeBatchReady').textContent,1);
  await app.context.runApiVerification(true);assert.equal(calls,1);assert.equal(app.run('isLocked()'),false);assert.equal(app.context.captureDraft().records[0].apiReceipt.status,'retrieved');
- app.context.loadFinanceForm();assert.equal(app.node('financeProgress').hidden,true);assert.equal(app.node('financeApiVerify').hidden,true);assert.match(app.node('financeApiOutcome').textContent,/信息一致/);
- await app.context.runApiVerification(true);assert.equal(calls,1);assert.match(app.node('financeMessage').textContent,/没有可提交/);
+ app.context.loadFinanceForm();assert.equal(app.node('financeProgress').hidden,true);assert.equal(app.node('financeApiVerify').hidden,true);assert.match(app.node('financeVerificationBadge').textContent,/信息一致/);
+ await app.context.runApiVerification(true);assert.equal(calls,1);assert.match(app.node('financeApiConfigState').textContent,/没有可提交/);
 });
 test('batch stops after a service permission failure and dirty fields prevent all submissions',async t=>{
  const app=loadApp();t.after(app.cleanup);const r=await importSynthetic(app,'a','12345678901234567890','113.00');await importSynthetic(app,'b','12345678901234567891','114.00');
  let calls=0;const saved=[];app.context.window.invoiceDesktop={verificationConfigured:async()=>true,cachedVerifications:async()=>saved,verifyInvoice:async()=>{calls++;const a={...receipt(r,'service_error'),stopBatch:true};saved.push(a);return a;}};
+ await app.context.hydrateApiVerification();
  app.run('financeDirty=true');await app.context.runApiVerification(true);assert.equal(calls,0);
- app.run('financeDirty=false');await app.context.runApiVerification(true);assert.equal(calls,1);assert.match(app.node('financeProgress').textContent,/停止后续/);
+ app.run('financeDirty=false');await app.context.runApiVerification(true);assert.equal(calls,1);assert.match(app.context.lastToast,/已停止，1 张未取得结果/);
+});
+
+test('preflight counts each skipped row once and prefers a complete copy of the same invoice',()=>{
+ const valid=record(),invalidCopy={...valid,date:'2026-02-30'},invalid={...valid,number:'33333333333333333333',finance:{checkCode:'123'}};
+ const cached={...valid,number:'22222222222222222222'};cached.apiReceipt=receipt(cached);
+ const manual={...valid,number:'44444444444444444444'};manual.verification={key:verificationKey(manual),result:'consistent'};
+ const attachment={...valid,status:'attachment'};
+ const plan=planVerification([invalidCopy,attachment,valid,cached,manual,invalid]);
+ assert.deepEqual(plan.jobs.map(job=>job.identity),[apiIdentity(valid)]);
+ assert.deepEqual(plan.counts,{handled:2,attachments:1,invalid:1,duplicates:1});assert.equal(plan.skipped,5);
+ assert.match(plan.invalid.get(invalid),/校验码/);assert.throws(()=>verificationRequest(invalidCopy),/开票日期/);
+ assert.equal(planVerification([cached,{...cached,apiReceipt:null}]).counts.handled,2);
+ assert.equal(planVerification([manual,{...manual,verification:null}],[{...manual,verification:null}]).jobs.length,0);
+});
+
+test('no network submission before cache lookup and none after a cache read failure',async t=>{
+ const app=loadApp();t.after(app.cleanup);await importSynthetic(app,'a','12345678901234567890');
+ let calls=0;app.context.window.invoiceDesktop={verificationConfigured:async()=>true,cachedVerifications:async()=>{throw Error('offline storage');},verifyInvoice:async()=>{calls++;}};
+ await app.context.runApiVerification(true);assert.equal(calls,0);
+ await app.context.hydrateApiVerification();await app.context.runApiVerification(true);app.context.renderFinanceBatchPlan();
+ assert.equal(calls,0);assert.equal(app.node('financeApiBatch').disabled,true);assert.match(app.node('financeApiConfigState').textContent,/读取本机记录失败/);
 });

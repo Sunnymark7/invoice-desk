@@ -32,6 +32,14 @@ test('pasted files append through the normal importer and editing targets do not
  assert.equal(app.context.pastedFiles,null);assert.equal(prevented,false);
 });
 
+test('changing the active ticket resets the details scroll, not refreshing the same ticket',async t=>{
+ const app=loadApp();t.after(app.cleanup);await importSynthetic(app,'a','11111111111111111111');await importSynthetic(app,'b','22222222222222222222');
+ app.run('renderFinanceOriginal=()=>{}');app.context.openFinance();
+ const scroll=app.node('financeFormScroll'),details={open:true};scroll.querySelectorAll=()=>[details];scroll.scrollTop=300;
+ app.context.refreshFinanceVerificationUi();assert.equal(scroll.scrollTop,300);assert.equal(details.open,true);
+ app.context.stepFinance(1);assert.equal(scroll.scrollTop,0);assert.equal(details.open,false);
+});
+
 test('single invoice export copies only retained pages of the chosen invoice without changing totals',async t=>{
  const app=loadApp();t.after(app.cleanup);const a=await importSynthetic(app,'a','11111111111111111111','10');await importSynthetic(app,'b','22222222222222222222','20');
  app.run('financeRecordId=state.records[0].id;state.units.push({...state.units[0],id:"page2",page:2});');

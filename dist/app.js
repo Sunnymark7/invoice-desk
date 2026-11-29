@@ -1,7 +1,7 @@
 import * as pdfjsLib from './vendor/pdf.min.mjs';
 import { getDocument as getOfdDocument } from './vendor/ofdjs.js';
 import { loadDraft, saveDraft, deleteDraft } from './draft-store.js?v=20261128-conflict';
-import { extractFinance, financeKey, invoiceTypeLabels, financeAssessment, financeNeedsReview, financialTotals, verificationLabel, verificationKey, verificationResult, migrateVerification, financeOriginalFile, isFinanceAttachment, apiIdentity, apiVerification, verificationRequest } from './finance.js?v=20261129-lemon';
+import { extractFinance, financeKey, invoiceTypeLabels, financeAssessment, financeNeedsReview, financialTotals, verificationLabel, verificationKey, verificationResult, migrateVerification, financeOriginalFile, isFinanceAttachment, apiIdentity, apiVerification, planVerification } from './finance.js?v=20261130-finance';
 import { recognizeScan, releaseScanWorker } from './ocr-client.js?v=20261125-finance-final';
 import { clipboardFiles, isTextPasteTarget } from './import-clipboard.js?v=20261125-finance-page';
 import { auditInvoices } from './audit-plugin.js?v=20261129-lemon';
@@ -39,6 +39,8 @@ let financeDirty = false;
 let financeVerificationTarget = null;
 let financeRenderRevision = 0;
 let financeApiBusy=false,financeApiConfigured=false,financeApiGeneration=0;
+let financeCacheState='loading',financeBatchLast='',financeFormRecordId='',financeNoteOpen=false;
+const financeSkipLabels={handled:'已有记录',attachments:'辅助凭证',invalid:'字段待核对',duplicates:'同票重复'};
 const financePreviewState = { zoom:1, x:0, y:0, rotation:0, unitId:'' };
 let previewRenderRevision = 0;
 let draftDirty = false;
@@ -329,6 +331,7 @@ el('financeList').addEventListener('click', event => {
 el('financeForm').addEventListener('input', () => { financeDirty = true; el('financeMessage').textContent = '财务修改尚未保存'; });
 el('financeForm').addEventListener('change', () => { financeDirty = true; el('financeMessage').textContent = '财务修改尚未保存'; });
 el('financeDecision').addEventListener('change',updateFinanceDecisionFields);
+el('financeAddNote').addEventListener('click',()=>{financeNoteOpen=true;updateFinanceDecisionFields();el('financeNote').focus();});
 el('financeForm').addEventListener('submit', event => { event.preventDefault(); saveFinance(); });
 el('financeResetButton').addEventListener('click', loadFinanceForm);
 el('financeExportButton').addEventListener('click', exportFinanceCsv);
@@ -340,13 +343,20 @@ el('financeRetryButton').addEventListener('click', retryRecordRecognition);
 el('financeCopyButton').addEventListener('click', copyVerificationFields);
 el('financeOfficialLink').addEventListener('click',openOfficialVerification);
 el('financeRecordVerification').addEventListener('click',openVerificationResult);
-el('financeApiVerify').addEventListener('click',()=>runApiVerification(false));
-el('financeApiBatch').addEventListener('click',()=>{el('financeToolsDialog').close();void runApiVerification(true);});
-el('financeApiToolsButton').addEventListener('click',()=>{if(!isLocked())el('financeToolsDialog').showModal();});
+el('financeApiVerify').addEventListener('click',()=>{
+  if(!financeApiConfigured&&financeCacheState==='ready'&&!isLocked()&&!financeDirty&&!previewDirty)openApiConfiguration();
+  else void runApiVerification(false);
+});
+el('financeApiBatch').addEventListener('click',()=>void runApiVerification(true));
+el('financeApiToolsButton').addEventListener('click',()=>{
+  if(isLocked())return;
+  if(financeDirty||previewDirty)return toast('请先保存或重置当前修改');
+  renderFinanceBatchPlan();el('financeToolsDialog').showModal();void hydrateApiVerification();
+});
 el('financeToolsClose').addEventListener('click',()=>el('financeToolsDialog').close());
 el('featureGuideButton').addEventListener('click',()=>el('featureGuideDialog').showModal());
 el('featureGuideClose').addEventListener('click',()=>el('featureGuideDialog').close());
-el('financeApiSettings').addEventListener('click',()=>{if(isLocked())return;el('financeToolsDialog').close();el('financeApiKey').value='';el('financeApiConfigMessage').textContent='';el('financeApiDialog').showModal();});
+el('financeApiSettings').addEventListener('click',openApiConfiguration);
 el('financeApiCancel').addEventListener('click',()=>el('financeApiDialog').close());
 el('financeApiConfigForm').addEventListener('submit',saveApiConfiguration);
 el('financeVerified').addEventListener('change',updateVerificationAck);
@@ -508,6 +518,7 @@ async function addFiles(fileList) {
     setOrderMode('import');
   }
   syncRecordsToUnits();
+  if(state.activeView==='finance')void hydrateApiVerification();
   render();
   fileInput.value = '';
   setProgress(false, 100, `识别完成 · 已保留 ${state.files.length} 个文件`);
@@ -2700,6 +2711,7 @@ function saveEdit(event) {
   const result = commitRecordChanges(record, readReviewValues('edit'));
   if (!result.ok) return showReviewError('edit', result);
   el('editDialog').close();
+  if(state.activeView==='finance')void hydrateApiVerification();
   render();
   toast('已保存人工核对结果，合计已更新');
 }
@@ -2736,13 +2748,13 @@ function openFinance() {
   el('financeFilter').value = 'all';
   el('financeFilter').dataset.applied = 'all';
   setFinanceView(true);
-  renderFinance(); loadFinanceForm();
   void hydrateApiVerification();
+  renderFinance(); loadFinanceForm();
   el('financeTitle').focus({preventScroll:true});
 }
 
 function closeFinance() {
-  if (financeDirty || isLocked()) { el('financeMessage').textContent = '请先保存或重置修改，等待识别结束后关闭'; return; }
+  if (financeDirty || isLocked()) { showFinanceMessage('请先保存或重置修改，等待当前操作结束后返回'); return; }
   setFinanceView(false);
   el('financeButton').focus({preventScroll:true});
 }
@@ -2759,7 +2771,7 @@ function setFinanceView(show, navigate=true) {
 function syncFinanceRoute() {
   const show=window.location.hash==='#finance';
   if(show===(state.activeView==='finance'))return;
-  if(financeDirty || previewDirty || isLocked() || el('previewDialog').open || el('editDialog').open || el('financeVerificationDialog').open){
+  if(financeDirty || previewDirty || isLocked() || ['previewDialog','editDialog','financeVerificationDialog','financeToolsDialog','financeApiDialog'].some(id=>el(id).open)){
     window.history.pushState(null,'',state.activeView==='finance'?'#finance':window.location.pathname+window.location.search);
     toast('请先保存或重置修改，关闭核对窗口并等待处理结束');return;
   }
@@ -2806,6 +2818,7 @@ async function renderFinanceOriginal() {
   el('financePrevButton').disabled=index<=0||isLocked();el('financeNextButton').disabled=index<0||index>=records.length-1||isLocked();
   el('financePageSelect').innerHTML=units.map((unit,i)=>`<option value="${escapeHtml(unit.id)}">${i+1} / ${units.length} 页</option>`).join('');
   el('financePageSelect').value=financePreviewState.unitId;
+  el('financePageSelect').hidden=units.length<2;
   el('financePageSelect').disabled=units.length<2;
   const unit=units.find(unit=>unit.id===financePreviewState.unitId),file=state.files.find(file=>file.id===unit?.fileId);
   const canvas=el('financeCanvas'),loading=el('financeLoading'),revision=++financeRenderRevision;
@@ -2813,7 +2826,7 @@ async function renderFinanceOriginal() {
   // Hide the old ticket while changing identity, so it cannot be mistaken for the new fields.
   canvas.hidden=true;loading.hidden=false;
   el('financeOriginalLabel').textContent=unit?`第 ${state.records.findIndex(record=>record.id===financeRecordId)+1} 条 · 来源第 ${unit.page} 页`:'';
-  if(!file?.pdfDoc){loading.textContent='未找到原始票面，请重新导入文件';return;}
+  if(!file?.pdfDoc){loading.textContent='未找到原始票面，请重新导入文件';el('financeStage').setAttribute('aria-busy','false');return;}
   loading.textContent='正在绘制原票…';
   el('financeStage').setAttribute('aria-busy','true');
   try{
@@ -2827,45 +2840,51 @@ async function renderFinanceOriginal() {
 
 function renderFinance() {
   const totals = financialTotals(state.records, hasExportablePage);
-  el('financeCandidate').textContent = money.format(totals.candidate/100);
-  el('financeConfirmed').textContent = money.format(totals.confirmed/100);
+  el('financeCandidate').textContent = '¥'+money.format(totals.candidate/100);
+  el('financeConfirmed').textContent = '¥'+money.format(totals.confirmed/100);
   el('financePending').textContent = totals.pending;
   const visible = financeVisibleRecords();
   el('financeForm').hidden=!visible.length;
   el('financeOriginal').hidden=!visible.length;
   el('financeEmptyState').hidden=Boolean(visible.length);
+  el('financePaneTabs').hidden=!visible.length;
+  el('financePage').classList.toggle('finance-no-records',!visible.length);
   el('financeEmptyState').textContent=state.records.length?'此分类没有票据，请选择其他分类。':'添加文件或按 Ctrl+V 粘贴票据，开始财务审查。';
+  el('closeFinanceButton').disabled=isLocked();
   el('financeAddButton').disabled=isLocked();el('financeFilter').disabled=isLocked();
   el('financeExportButton').disabled=isLocked()||!state.records.length;
   el('financeApiToolsButton').hidden=!window.invoiceDesktop?.verifyInvoice;
   el('financeApiToolsButton').disabled=isLocked();
-  el('financeApiConfigState').textContent=financeApiConfigured?'本机密钥已配置':'请先配置本机 API Key';
-  el('financeApiBatch').disabled=isLocked()||!financeApiConfigured||!state.records.some(r=>!isFinanceAttachment(r)&&!verificationResult(r));
-  el('financeApiSettings').disabled=isLocked();
+  if(el('financeToolsDialog').open)renderFinanceBatchPlan();
   if(visible.length&&!visible.some(record=>record.id===financeRecordId)&&!financeDirty){financeRecordId=visible[0].id;loadFinanceForm();}
   el('financeListCount').textContent = `显示 ${visible.length} / ${state.records.length} 条`;
   el('financeList').innerHTML = visible.map(record => {
     const f=record.finance || {};
     const attachment=isFinanceAttachment(record);
     return `<button type="button" class="finance-row ${record.id === financeRecordId ? 'active' : ''}" data-finance-record="${escapeHtml(record.id)}" aria-pressed="${record.id === financeRecordId}" ${isLocked()?'disabled':''}><span class="finance-row-heading"><strong>第 ${state.records.indexOf(record)+1} 条 · ${escapeHtml(attachment?'辅助凭证':invoiceTypeLabels[f.type] || '票种待核对')}</strong><b>${attachment?'不计金额':Number.isFinite(record.amount)?`¥${money.format(record.amount)}`:'金额待核对'}</b></span><span>${escapeHtml(attachment?record.source:record.seller || '销售方待核对')}</span><span>${attachment?'行程、清单等附件 · 保留原件供比对':`税率 ${f.rates?.length?f.rates.join('% / ')+'%':f.exempt?'免税':'待核对'} · 票面税额 ${Number.isFinite(f.tax)?'¥'+money.format(f.tax):'未识别'}`}</span><span class="finance-row-status"><span class="verification-badge" data-result="${attachment?'attachment':verificationResult(record)?.result||'unchecked'}">${escapeHtml(verificationLabel(record).replace('人工记录：',''))}</span></span></button>`;
-  }).join('') || '<p class="finance-empty">没有此类票据，可切换分类。</p>';
+  }).join('');
 }
 
 function loadFinanceForm() {
   const record=state.records.find(record=>record.id===financeRecordId);
   if (!record) return;
   const f=record.finance || {}, review=record.financeReview?.key===financeKey(record)?record.financeReview:null;
+  if(financeFormRecordId!==record.id){
+    financeFormRecordId=record.id;financeNoteOpen=false;
+    el('financeFormScroll').scrollTop=0;
+    el('financeFormScroll').querySelectorAll('details[open]').forEach(details=>{details.open=false;});
+  }
+  if(review?.note)financeNoteOpen=true;
   el('financeSource').textContent=record.source;
-  el('financeIdentity').textContent=`${record.date || '日期未识别'} · 票号 ${record.number || '未识别'} · 抬头 ${record.buyer || '未识别'}`;
   el('financeType').value=f.type || 'unknown';
   el('financeRates').value=f.rates?.join(', ') || '';
   el('financeNet').value=f.net ?? '';
   el('financeTax').value=f.tax ?? '';
   el('financeCode').value=f.code||'';el('financeCheckCode').value=f.checkCode||'';
   el('financeDecision').value=review?.decision || 'pending';
-  updateFinanceDecisionFields();
   el('financeDeduct').value=review?.amount ?? '';
   el('financeNote').value=review?.note || '';
+  updateFinanceDecisionFields();
   el('financeDeductionChecked').checked=false;
   el('financeExempt').checked=Boolean(f.exempt);
   el('financeEvidence').textContent=financeAssessment(record,hasExportablePage(record)).label;
@@ -2873,36 +2892,37 @@ function loadFinanceForm() {
   el('financeRecognized').innerHTML=fields([['价税合计',Number.isFinite(record.amount)?'¥'+money.format(record.amount):'未识别'],['购买方',record.buyer||'未识别'],['开票日期',record.date||'未识别']]);
   el('financeExtraFields').innerHTML=fields([['购买方税号',record.buyerTaxId||'未识别'],['销售方',record.seller||'未识别'],['发票号码',record.number||'未识别']]);
   el('financeTaxSummary').innerHTML=`<span>税率 <b>${f.rates?.length?f.rates.join('% / ')+'%':f.exempt?'免税':'待核对'}</b></span><span>票面税额 <b>${Number.isFinite(f.tax)?'¥'+money.format(f.tax):'未识别'}</b></span>`;
-  const result=verificationResult(record);
-  el('financeVerificationBadge').textContent=verificationLabel(record).replace('人工记录：','');
+  const result=verificationResult(record),api=apiVerification(record),attachment=isFinanceAttachment(record);
+  const desktop=Boolean(window.invoiceDesktop?.verifyInvoice);
+  const plan=desktop&&!attachment&&!result?planVerification(state.records,[record]):null;
+  const hasOtherResult=Boolean(plan?.counts.handled);
+  const statusLabel=({'01':'正常','02':'作废','03':'红冲'})[api?.receipt?.invoiceStatus];
+  const returnedType=({'01':'增值税专用发票','02':'普通发票','03':'机动车销售统一发票','04':'二手车销售统一发票','05':'铁路电子客票','06':'航空电子客票'})[api?.receipt?.invoiceType];
+  const outcome=statusLabel==='作废'||statusLabel==='红冲'?'发票已'+statusLabel:api?.result==='inconsistent'?'票面字段不一致':verificationLabel(record).replace('人工记录：','');
+  el('financeVerificationBadge').textContent=hasOtherResult?'同票已有查验记录':outcome;
   el('financeVerificationBadge').dataset.result=result?.result||'unchecked';
   const checkedAt=new Date(result?.checkedAt||'');
-  el('financeVerificationTime').textContent=result&&Number.isFinite(checkedAt.getTime())?(result.source==='lemon'?'柠檬云 · ':'人工登记 · ')+checkedAt.toLocaleString('zh-CN',{hour12:false}):'尚未查验';
-  const api=apiVerification(record),attachment=isFinanceAttachment(record);
-  el('financeVerificationBadge').hidden=Boolean(api);
+  el('financeVerificationTime').textContent=result?(api?'柠檬云 · 本机记录':'官网 · 人工登记')+(Number.isFinite(+checkedAt)?' · '+checkedAt.toLocaleString('zh-CN',{hour12:false}):''):'';
   el('financeAttachmentNotice').hidden=!attachment;
-  el('financeOriginalTitle').textContent=attachment?'辅助凭证原件':'发票原件';
-  el('financeSaveFooter').hidden=attachment;
-  el('financeTaxSummary').hidden=attachment;el('financeInvoiceControls').hidden=attachment;
+  el('financeOriginalTitle').textContent=attachment?'凭证原件':'发票原件';
+  el('financeSaveFooter').classList.toggle('message-only',attachment);
+  el('financeInvoiceControls').hidden=attachment;
   el('financeVerificationSection').hidden=attachment;
-  el('financeRecognized').hidden=attachment;
-  el('financeApiVerify').hidden=!window.invoiceDesktop?.verifyInvoice||Boolean(result);
-  el('financeApiVerify').textContent='查验当前发票';
-  el('financeApiHint').hidden=Boolean(api);
-  el('financeApiHint').textContent=window.invoiceDesktop?.verifyInvoice?'提交票号、日期、金额及校验码至柠檬云，不上传原文件。同票只提交一次，失败或超时也不自动重试。':'自动查验请使用 Windows 桌面版，网页版可在官网人工查验。';
+  el('financeApiVerify').hidden=!plan?.jobs.length;
+  el('financeApiVerify').textContent=financeCacheState==='ready'&&!financeApiConfigured?'配置密钥':'查验此票';
+  el('financeApiHint').textContent=result?'':hasOtherResult?'请查看本批同票的原有记录。':!desktop?'网页版可使用官网查验。':financeCacheState==='loading'?'正在读取本机查验记录…':financeCacheState==='error'?'本机记录读取失败，请从批量查验入口重新读取。':plan?.invalid.get(record)||'';
   el('financeApiResult').hidden=!api;
-  el('financeApiOutcome').textContent=api?verificationLabel(record):'';
-  el('financeApiResult').dataset.result=api?.result||'';
-  const statusLabel=({'01':'正常','02':'作废','03':'红冲'})[api?.receipt?.invoiceStatus];
-  el('financeApiResultMessage').textContent=api?.result==='consistent'?`票据状态：${statusLabel||'未返回'} · 已识别字段比对一致`:api?.result==='inconsistent'?`票据状态：${statusLabel||'未返回'} · 返回信息或票据状态存在异常，请复核`:api?.receipt?.message||'';
-  el('financeApiCachedNote').textContent='结果已保存，不再重复请求';
+  el('financeApiResultMessage').textContent=api?.result==='consistent'?(statusLabel?'票据状态：'+statusLabel+' · ':'')+'已比对字段一致。':api?.result==='inconsistent'?'请对照原票，暂不确认抵扣。':api?.result==='retrieved'?'服务返回字段不完整，无法确认一致。':api?.result==='notfound'?'请复核票面字段，查无此票不代表假票。':api?'未能确认结果。请在官网核对，不会重复提交。':'';
+  const differences=api?.differences||[];
+  el('financeApiDifferences').hidden=!differences.length;
+  el('financeApiDifferences').innerHTML=differences.map(({label,local,remote})=>`<li><strong>${escapeHtml(label)}</strong> <span>本机：${escapeHtml(local??'未识别')}</span> <span>返回：${escapeHtml(remote)}</span></li>`).join('');
   const remote=api?.receipt?.fields||{};
-  el('financeApiReturned').innerHTML=api?fields([['发票状态',statusLabel||'服务未返回'],['返回票种',({'01':'增值税专用发票','02':'普通发票','03':'机动车销售统一发票','04':'二手车销售统一发票','05':'铁路电子客票','06':'航空电子客票'})[api.receipt.invoiceType]||'未返回'],['返回票号',remote.number||'未返回'],['返回价税合计',remote.gross||'未返回'],['返回购买方',remote.buyer||'未返回'],['返回购买方税号',remote.buyerTaxId||'未返回'],['返回销售方',remote.seller||'未返回'],['返回不含税额 / 税额',`${remote.net||'未返回'} / ${remote.tax||'未返回'}`]]):'';
+  el('financeApiReturned').innerHTML=api?fields([['发票状态',statusLabel||'服务未返回'],['返回票种',returnedType||'未返回'],['返回票号',remote.number||'未返回'],['开票日期',remote.date||'未返回'],['返回价税合计',remote.gross||'未返回'],['返回购买方',remote.buyer||'未返回'],['返回购买方税号',remote.buyerTaxId||'未返回'],['返回销售方',remote.seller||'未返回'],['不含税额 / 税额',`${remote.net||'未返回'} / ${remote.tax||'未返回'}`],...(api.receipt.message?[['服务说明',api.receipt.message]]:[])]):'';
   el('financeVerificationFields').innerHTML=fields(verificationFields(record));
   const checks=auditInvoices(state.records,hasExportablePage).find(item=>item.id===record.id)?.issues||[];
   el('financeChecks').innerHTML=checks.length?checks.map(issue=>`<li>${escapeHtml(issue)}</li>`).join(''):'<li>本地字段与金额预审未发现异常；不代表官方真伪查验。</li>';
   el('financeForm').querySelectorAll('input,select,textarea,button').forEach(input=>{input.disabled=isLocked();});
-  el('financeApiVerify').disabled=isLocked()||Boolean(result)||!financeApiConfigured;
+  el('financeApiVerify').disabled=isLocked()||financeCacheState!=='ready';
   el('financeRecordVerification').disabled=isLocked()||Boolean(api);
   el('financeSaveButton').hidden=attachment;el('financeResetButton').hidden=attachment;
   const original=financeOriginalFile(record,state.units,state.files);
@@ -2917,6 +2937,8 @@ function loadFinanceForm() {
 function updateFinanceDecisionFields(){
   const deduct=el('financeDecision').value==='deduct';
   el('financeDeductField').hidden=!deduct;el('financeDeductionAck').hidden=!deduct;
+  const showNote=financeNoteOpen||el('financeDecision').value==='no'||deduct||Boolean(el('financeNote').value);
+  el('financeNoteField').hidden=!showNote;el('financeAddNote').hidden=showNote;
 }
 
 function saveFinance() {
@@ -2948,60 +2970,114 @@ function saveFinance() {
   record.finance=next.finance; record.financeReview=review;
   if(changed)record.verification=null;
   financeDirty=false;scheduleDraftSave(); renderFinance(); loadFinanceForm();
+  if(changed)void hydrateApiVerification();
   el('financeMessage').textContent='财务审查已保存';
+}
+
+function renderFinanceBatchPlan(){
+  const {jobs,counts}=planVerification(state.records);
+  el('financeBatchReady').textContent=jobs.length;
+  el('financeBatchSkips').innerHTML=Object.entries(financeSkipLabels).map(([key,label])=>'<div><dt>'+label+'</dt><dd>'+counts[key]+'</dd></div>').join('');
+  el('financeBatchLast').textContent=financeBatchLast;
+  el('financeBatchLast').hidden=!financeBatchLast;
+  el('financeApiConfigState').textContent=financeCacheState==='loading'?'正在读取本机查验记录…':financeCacheState==='error'?'读取本机记录失败。请关闭后重开批量查验。':!financeApiConfigured?'请先配置自己的 API Key。':!jobs.length?'没有可提交的新发票。':'';
+  el('financeApiBatch').disabled=isLocked()||financeCacheState!=='ready'||!financeApiConfigured||!jobs.length;
+  el('financeApiSettings').disabled=isLocked()||financeCacheState==='loading';
+}
+
+function refreshFinanceVerificationUi(){
+  if(state.activeView!=='finance')return;
+  const id=financeRecordId,message=el('financeMessage').textContent;
+  renderFinance();
+  if(!financeDirty&&financeRecordId===id){loadFinanceForm();el('financeMessage').textContent=message;}
 }
 
 async function hydrateApiVerification(){
   const desktop=window.invoiceDesktop;if(!desktop?.cachedVerifications)return;
   const generation=++financeApiGeneration;
+  financeCacheState='loading';refreshFinanceVerificationUi();
   try{
-    financeApiConfigured=await desktop.verificationConfigured();
-    const invoices=state.records.filter(r=>!isFinanceAttachment(r)&&apiIdentity(r)).map(r=>({number:String(r.number),code:r.finance?.code||'',date:'',gross:'',net:'',checkCode:''}));
-    let receipts=[];
-    for(let offset=0;offset<invoices.length;offset+=2000)receipts.push(...await desktop.cachedVerifications(invoices.slice(offset,offset+2000)));
+    const configured=await desktop.verificationConfigured();
+    const invoices=new Map();
+    for(const r of state.records){
+      const id=apiIdentity(r);
+      if(id&&!isFinanceAttachment(r))invoices.set(id,{number:String(r.number),code:r.finance?.code||'',date:'',gross:'',net:'',checkCode:''});
+    }
+    const requests=[...invoices.values()], receipts=[];
+    for(let offset=0;offset<requests.length;offset+=2000){
+      if(generation!==financeApiGeneration)return;
+      receipts.push(...await desktop.cachedVerifications(requests.slice(offset,offset+2000)));
+    }
     if(generation!==financeApiGeneration)return;
+    financeApiConfigured=configured;
+    const byIdentity=new Map(receipts.map(receipt=>[receipt.identity,receipt]));
     let changed=false;
-    for(const r of state.records){const receipt=receipts.find(a=>a.identity===apiIdentity(r));if(receipt&&!isFinanceAttachment(r)){r.apiReceipt=receipt;changed=true;}}
+    for(const r of state.records){const receipt=byIdentity.get(apiIdentity(r));if(receipt&&!isFinanceAttachment(r)&&JSON.stringify(r.apiReceipt)!==JSON.stringify(receipt)){r.apiReceipt=receipt;changed=true;}}
+    financeCacheState='ready';
     if(changed)scheduleDraftSave();
-    if(state.activeView==='finance'){renderFinance();if(!financeDirty)loadFinanceForm();}
-  }catch{if(state.activeView==='finance')el('financeMessage').textContent='查验缓存读取失败，未提交新请求。请重新打开财务页或检查本机存储。';}
+  }catch{
+    if(generation!==financeApiGeneration)return;
+    financeCacheState='error';
+  }
+  refreshFinanceVerificationUi();
+}
+
+function openApiConfiguration(){
+  if(isLocked())return;
+  el('financeApiKey').value='';el('financeApiConfigMessage').textContent='';el('financeApiDialog').showModal();
 }
 
 async function saveApiConfiguration(event){
   event.preventDefault();if(isLocked()||!window.invoiceDesktop?.configureVerification)return;
-  const input=el('financeApiKey'),button=el('financeApiConfigSave');button.disabled=true;
-  try{await window.invoiceDesktop.configureVerification(input.value.trim());input.value='';financeApiConfigured=true;el('financeApiDialog').close();renderFinance();if(!financeDirty)loadFinanceForm();}
+  const input=el('financeApiKey'),button=el('financeApiConfigSave');if(button.disabled)return;button.disabled=true;
+  try{await window.invoiceDesktop.configureVerification(input.value.trim());input.value='';el('financeApiDialog').close();await hydrateApiVerification();}
   catch(error){el('financeApiConfigMessage').textContent=typeof error==='string'?error:'配置失败，请检查密钥或本机存储';}
   finally{button.disabled=false;}
 }
 
 async function runApiVerification(batch=false){
-  if(isLocked()||financeDirty||previewDirty)return void (el('financeMessage').textContent='请先保存或重置修改，等待当前处理结束');
-  const desktop=window.invoiceDesktop;if(!desktop?.verifyInvoice)return;
-  const selected=batch?[...state.records]:state.records.filter(r=>r.id===financeRecordId);
-  const jobs=[],seen=new Set();let skipped=0;
-  for(const r of selected){
-    if(isFinanceAttachment(r)||verificationResult(r)){skipped++;continue;}
-    try{const request=verificationRequest(r),id=apiIdentity(r);if(!seen.has(id)){jobs.push(request);seen.add(id);}}
-    catch(error){skipped++;if(!batch)el('financeMessage').textContent=error.message;}
-  }
-  if(!jobs.length){if(batch)el('financeMessage').textContent='没有可提交的新发票；已查验、附件或缺少字段的项目已跳过';return;}
-  financeApiBusy=true;render();const progress=el('financeProgress');progress.hidden=false;
-  let completed=0,failed=false,lastError='';
+  if(isLocked()||financeDirty||previewDirty)return toast('请先保存或重置修改，等待当前处理结束');
+  const desktop=window.invoiceDesktop;if(!desktop?.verifyInvoice||financeCacheState!=='ready'||!financeApiConfigured)return;
+  const selected=batch?state.records:state.records.filter(r=>r.id===financeRecordId);
+  const {jobs,counts,invalid,skipped}=planVerification(state.records,selected);
+  if(!jobs.length){if(batch)renderFinanceBatchPlan();else if(invalid.size)toast(invalid.values().next().value);return;}
+  financeApiBusy=true;
+  if(batch)el('financeToolsDialog').close();
+  render();const progress=el('financeProgress');progress.hidden=false;
+  let completed=0,stopped=false,lastError='',stopReason='';
+  const outcomes={consistent:0,issue:0,unknown:0};
   try{
-    for(const request of jobs){
-      progress.textContent=`正在查验 ${completed+1} / ${jobs.length} · 已查验发票不会重复调用`;
+    for(const {request,identity} of jobs){
+      progress.textContent='正在查验 '+(completed+1)+' / '+jobs.length;
       const receipt=await desktop.verifyInvoice(request);
-      for(const r of state.records)if(!isFinanceAttachment(r)&&apiIdentity(r)===receipt.identity){r.apiReceipt=receipt;if(['inconsistent','notfound'].includes(apiVerification(r)?.result)&&r.financeReview?.decision==='deduct')r.financeReview={...r.financeReview,decision:'pending',amount:0,useConfirmed:false};}
+      if(receipt?.identity!==identity)throw Error('返回票号身份不符');
+      let outcome='unknown', hasIssue=false;
+      for(const r of state.records)if(!isFinanceAttachment(r)&&apiIdentity(r)===identity){
+        r.apiReceipt=receipt;
+        const result=apiVerification(r)?.result;
+        if(['inconsistent','notfound'].includes(result)){
+          hasIssue=true;
+          if(r.financeReview?.decision==='deduct')r.financeReview={...r.financeReview,decision:'pending',amount:0,useConfirmed:false};
+        }else if(result==='consistent')outcome='consistent';
+      }
+      outcomes[hasIssue?'issue':outcome]++;
       completed++;
-      if(receipt.stopBatch){failed=true;break;}
+      if(receipt.stopBatch){stopped=true;stopReason=receipt.message;break;}
     }
-  }catch(error){failed=true;lastError=typeof error==='string'?error:'查验中断，请检查密钥或网络';}
+  }catch(error){stopped=true;lastError=typeof error==='string'?error:'查验中断，请检查配置或本机记录。';}
   finally{
-    financeApiBusy=false;scheduleDraftSave();render();await hydrateApiVerification();
-    progress.hidden=true;progress.textContent=`本次处理 ${completed} 张，跳过 ${skipped} 条${failed?' · 已停止后续提交，请检查服务权限或结果说明':''}。`;
-    toast(progress.textContent);
-    if(lastError)el('financeMessage').textContent=lastError;
+    scheduleDraftSave();
+    await hydrateApiVerification();
+    financeApiBusy=false;
+    progress.hidden=true;
+    const summary='已返回 '+completed+' 张：一致 '+outcomes.consistent+'，需复核 '+outcomes.issue+'，未确认 '+outcomes.unknown+'。';
+    const skipText=skipped?'跳过 '+skipped+' 条（'+Object.entries(financeSkipLabels).filter(([key])=>counts[key]).map(([key,label])=>label+' '+counts[key]).join('、')+'）。':'';
+    const stopText=stopped?'查验已停止，'+(jobs.length-completed)+' 张未取得结果。':'';
+    if(batch)financeBatchLast=summary+skipText+stopText+(lastError||stopReason||'');
+    render();
+    toast(batch?financeBatchLast:lastError||summary+stopText);
+    if(!batch&&lastError)showFinanceMessage(lastError);
+    if(batch&&state.activeView==='finance')el('financeApiToolsButton').focus({preventScroll:true});
   }
 }
 
@@ -3057,6 +3133,12 @@ async function copyVerificationFields() {
   catch {el('financeMessage').textContent='复制失败，展开查验字段后可手动选中复制';}
 }
 
+function showFinanceMessage(message){
+  if(!message)return;
+  if(el('financeForm').hidden)toast(message);
+  else el('financeMessage').textContent=message;
+}
+
 async function downloadFinanceOriginal(){
   if(isLocked()||financeDirty){el('financeMessage').textContent='请先保存或重置修改，等待处理结束';return;}
   const record=state.records.find(r=>r.id===financeRecordId),file=financeOriginalFile(record,state.units,state.files);
@@ -3067,7 +3149,7 @@ async function downloadFinanceOriginal(){
   const name=file.name.toLowerCase().endsWith('.'+kind)?file.name:file.name+'.'+kind;
   try{const saved=await downloadBlob(file,name);if(saved!==false)message='已下载未改动原文件';}
   catch{message='原文件下载失败，请重试';}
-  finally{state.exporting=false;state.exportKind='';render();el('financeMessage').textContent=message;}
+  finally{state.exporting=false;state.exportKind='';render();showFinanceMessage(message);}
 }
 
 async function exportFinanceOriginal() {
@@ -3088,7 +3170,7 @@ async function exportFinanceOriginal() {
     const saved=await downloadBlob(new Blob([await pdf.save()],{type:'application/pdf'}),filename);
     if(saved!==false)el('financeMessage').textContent=`已导出当前票面 ${units.length} 页副本，仅供核对`;
   }catch{el('financeMessage').textContent='当前发票导出失败，请重试';}
-  finally{state.exporting=false;state.exportKind='';const message=el('financeMessage').textContent;render();el('financeMessage').textContent=message;}
+  finally{state.exporting=false;state.exportKind='';const message=el('financeMessage').textContent;render();showFinanceMessage(message);}
 }
 
 async function exportFinanceCsv() {
@@ -3100,7 +3182,7 @@ async function exportFinanceCsv() {
   state.exporting=true;state.exportKind='finance';render();el('financeExportButton').disabled=true;
   try {const saved=await downloadBlob(new Blob(['\ufeff'+rows.map(row=>row.map(csvCell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}),`财务审查-${dateStamp()}.csv`);if(saved!==false)el('financeMessage').textContent='整批财务审查明细已导出';}
   catch {el('financeMessage').textContent='导出失败，请重试';}
-  finally {state.exporting=false;state.exportKind='';const message=el('financeMessage').textContent;render();el('financeMessage').textContent=message;}
+  finally {state.exporting=false;state.exportKind='';const message=el('financeMessage').textContent;render();showFinanceMessage(message);}
 }
 
 async function retryRecordRecognition() {
@@ -3108,6 +3190,7 @@ async function retryRecordRecognition() {
   const record=state.records.find(record=>record.id===financeRecordId);
   const units=state.units.filter(unit=>unit.recordId===record?.id);
   if(!record||!units.length)return;
+  const previousIdentity=apiIdentity(record);
   state.busy=true;render();loadFinanceForm();
   try {
     const texts=[];
@@ -3135,7 +3218,7 @@ async function retryRecordRecognition() {
     if(duplicate){record.included=false;record.status='review';record.reviewReason='与本批其他票据重号，未计入金额';}
     rebuildInvoiceKeys();scheduleDraftSave();
   }catch(error){el('financeMessage').textContent=`重新识别未完成：${error.message}`;}
-  finally{await releaseOcrWorker();state.busy=false;render();renderFinance();const message=el('financeMessage').textContent;loadFinanceForm();el('financeMessage').textContent=message||'补充识别完成，请查看票面核对';}
+  finally{const message=el('financeMessage').textContent;await releaseOcrWorker();state.busy=false;if(apiIdentity(record)!==previousIdentity)void hydrateApiVerification();render();showFinanceMessage(message||'补充识别完成，请查看票面核对');}
 }
 
 function recoverBuyerFields(records, units) {
@@ -3403,6 +3486,7 @@ function clearAll() {
 }
 
 function resetBatch() {
+  financeBatchLast='';financeFormRecordId='';financeApiGeneration++;financeCacheState='loading';
   thumbnailCache.clear();
   reviewFilter = 'all';
   el('reviewSearch').value = '';
