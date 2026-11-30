@@ -5,7 +5,7 @@ import * as finance from '../dist/finance.js';
 import * as scan from '../dist/ocr-client.js';
 import * as clipboard from '../dist/import-clipboard.js';
 import * as audit from '../dist/audit-plugin.js';
-import { makeWorkbook } from '../dist/workbook.js';
+import { makeWorkbook, zip } from '../dist/workbook.js';
 
 export function loadApp() {
   const nodes = new Map();
@@ -18,7 +18,7 @@ export function loadApp() {
       classList: { add() {}, remove() {}, toggle() {} }, setPointerCapture() {}, hasPointerCapture() { return false; } });
     return nodes.get(id);
   };
-  const context = vm.createContext({ ...audit,...clipboard,...scan, ...finance, makeWorkbook, console, crypto: webcrypto, Intl, URL, Blob, Map, Set,
+  const context = vm.createContext({ ...audit,...clipboard,...scan, ...finance, makeWorkbook, zip, Uint8Array, console, crypto: webcrypto, Intl, URL, Blob, Map, Set,
     setTimeout(fn, ms) { const timer = setTimeout(fn, ms); timers.add(timer); return timer; }, clearTimeout,
     requestAnimationFrame:fn=>setTimeout(fn,0),
     document: { getElementById: node, querySelector(){return null;},querySelectorAll() { return []; }, addEventListener() {} },

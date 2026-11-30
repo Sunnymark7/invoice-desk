@@ -6,15 +6,16 @@
   <meta name="description" content="在浏览器本地识别、核对、汇总并合并 PDF 发票。">
   <title>票据台</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23151b2b'/%3E%3Cpath d='M19 13h26v38l-5-3-4 3-4-3-4 3-4-3-5 3V13Z' fill='%23f6f3eb'/%3E%3Cpath d='M25 23h14M25 31h14M25 39h8' stroke='%23e56f3e' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="./styles.css?v=20261130-v044">
+  <link rel="stylesheet" href="./styles.css?v=20261130-v045">
 </head>
 <body>
-<div class="corner-tools"><a id="desktopDownload" class="usage-chip" href="https://github.com/Sunnymark7/invoice-desk/releases/download/v0.4.4/invoice-desk_0.4.4_x64-setup.exe" target="_blank" rel="noopener noreferrer">下载 Windows 版</a><button id="updateButton" class="usage-chip" type="button" hidden>检查更新</button><button class="usage-chip usage-corner" type="button" data-usage-button><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3M16 5a3 3 0 0 1 0 6M17 14a5 5 0 0 1 4 5v2"/></svg><span>今日访客</span><strong data-usage-count>加载中</strong></button></div>
+<div class="corner-tools"><a id="desktopDownload" class="usage-chip" href="https://github.com/Sunnymark7/invoice-desk/releases/download/v0.4.5/invoice-desk_0.4.5_x64-setup.exe" target="_blank" rel="noopener noreferrer">下载 Windows 版</a><button id="updateButton" class="usage-chip" type="button" hidden>检查更新</button><button class="usage-chip usage-corner" type="button" data-usage-button><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3M16 5a3 3 0 0 1 0 6M17 14a5 5 0 0 1 4 5v2"/></svg><span>今日访客</span><strong data-usage-count>加载中</strong></button></div>
 <main class="shell">
     <section id="reviewView" class="app-view active" aria-label="票据整理">
       <section id="uploadPanel" class="upload-panel landing-panel" aria-labelledby="landingTitle">
         <h1 id="landingTitle">整理发票</h1>
         <button id="dropZone" class="drop-zone" type="button" aria-label="选择票据文件">选择票据文件</button>
+        <button id="startTourButton" class="secondary-button tour-start" type="button">操作引导</button>
         <p class="landing-drop-copy">拖入文件，或按 Ctrl+V 粘贴票据</p>
         <button class="secondary-button paste-image-button" data-paste-image type="button">粘贴图片</button>
         <p class="landing-file-types">PDF · OFD · JPG · PNG · WebP</p>
@@ -45,7 +46,7 @@
           <article class="metric"><span>计费发票</span><strong id="invoiceCount">0</strong></article>
           <button id="reviewPendingButton" class="metric metric-review" type="button" title="筛选待核对票据"><span>待核对</span><strong id="reviewCount">0</strong><span class="metric-action" aria-hidden="true">去核对</span></button>
           <article class="metric"><span>附件 · 不计金额</span><strong id="attachmentCount">0</strong></article>
-          <div class="summary-export-actions"><button id="clearBatchButton" class="secondary-button clear-batch" type="button" title="清空本批票据和本机草稿，无法撤销；原始文件不变" disabled>清空本批</button><button id="exportButton" class="secondary-button" type="button" title="查看整批明细、按需复制或导出 Excel" disabled>查看 / 导出明细</button><button id="mergeButton" class="primary-button" type="button" title="按当前顺序合并整批保留页面，包括附件" disabled>导出整批 PDF</button></div>
+          <div class="summary-export-actions"><button id="clearBatchButton" class="secondary-button clear-batch" type="button" title="清空本批票据和本机草稿，无法撤销；原始文件不变" disabled>清空本批</button><button id="exportButton" class="secondary-button" type="button" title="查看整批明细和提交版预览" disabled>查看明细</button><button id="mergeButton" class="primary-button" type="button" title="选择导出 PDF、Excel 或两者" disabled>导出报销资料</button></div>
         </div>
         <section id="recognitionActivity" class="batch-activity" aria-labelledby="recognitionHeading" hidden><div class="activity-top"><strong id="recognitionHeading">识别</strong><span id="recognitionCount" class="activity-count"></span><button id="recognitionDismiss" class="activity-dismiss" type="button" aria-label="收起识别进度" hidden>×</button></div><progress id="recognitionMeter" max="1" value="0" aria-labelledby="recognitionHeading"></progress><div class="activity-bottom"><div class="activity-text"><span id="recognitionStage" class="activity-stage" hidden></span><span id="recognitionSummary" role="status" aria-live="polite"></span><span id="recognitionLatestText" class="activity-recent" hidden></span></div><button id="recognitionLatest" class="secondary-button activity-link" type="button" hidden>查看最近结果</button></div></section>
         <div class="progress-wrap" id="progressWrap" hidden><div class="progress-copy"><span id="progressText">正在识别…</span><span id="progressValue">0%</span></div><div id="recognitionProgress" class="progress-track" role="progressbar" aria-labelledby="progressText" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="progressBar"></i></div></div>
@@ -158,7 +159,7 @@
         </table>
         <table id="detailsSubmissionTable" class="details-table details-submission-table" hidden></table>
       </div>
-      <footer class="details-footer"><p id="detailsCopyStatus" role="status" aria-live="polite"></p><div class="details-actions"><button id="detailsBuyerCheckButton" class="secondary-button" type="button">检查发票抬头</button><button id="detailsCopySelectedButton" class="secondary-button" type="button" disabled>复制选中</button><button id="detailsCopyAllButton" class="secondary-button" type="button">复制全部</button><button id="detailsDownloadButton" class="primary-button" type="button">导出 Excel</button></div></footer>
+      <footer class="details-footer"><p id="detailsCopyStatus" role="status" aria-live="polite"></p><div class="details-actions"><button id="detailsBuyerCheckButton" class="secondary-button" type="button">检查发票抬头</button><button id="detailsCopySelectedButton" class="secondary-button" type="button" disabled>复制选中</button><button id="detailsCopyAllButton" class="secondary-button" type="button">复制全部</button><button id="detailsDownloadButton" class="primary-button" type="button">导出报销资料</button></div></footer>
     </div>
   </dialog>
 
@@ -228,12 +229,12 @@
     </div>
   </section>
 
-<dialog id="featureGuideDialog" class="feature-guide-dialog" aria-labelledby="featureGuideTitle"><header><h2 id="featureGuideTitle">功能说明</h2><button id="featureGuideClose" class="secondary-button" type="button">关闭</button></header><dl>
+<dialog id="featureGuideDialog" class="feature-guide-dialog" aria-labelledby="featureGuideTitle"><header><h2 id="featureGuideTitle">功能说明</h2><button id="featureGuideClose" class="secondary-button" type="button">关闭</button></header><button id="replayTourButton" class="secondary-button" type="button">开始操作引导</button><dl>
               <div><dt>导入与识别</dt><dd>支持 PDF、OFD 和图片；合并 PDF 按发票拆分，多页同票合计一次。</dd></div>
               <div><dt>核对票面</dt><dd>点击票面查看、缩放和左转；在旁边修改金额、日期、销售方和票号。</dd></div>
               <div><dt>排序与配对</dt><dd>按时间、金额、销售方或拖动排列；自动配对将相关凭证放在一起。</dd></div>
               <div><dt>替换与删页</dt><dd>“替换整票”更换整张发票；票面叉号只删除该页。两者均可撤销。</dd></div>
-              <div><dt>导出范围</dt><dd>“导出整批 PDF”包含全部保留页面；选中票据可单独合并。明细可查看、勾选复制或导出整批 Excel。</dd></div>
+              <div><dt>导出范围</dt><dd>“导出报销资料”可任选整批 PDF、Excel，或同时导出。选中票据仍可单独合并 PDF。</dd></div>
               <div><dt>清空本批</dt><dd>清除本批票据及本机草稿，原始文件保留。清空后无法撤销。</dd></div>
             </dl></dialog>
   <dialog id="financeToolsDialog" class="finance-result-dialog" aria-labelledby="financeToolsTitle"><div class="finance-result-form"><header><div><h2 id="financeToolsTitle">批量查验</h2><p>按当前顺序处理整批票据，不受筛选影响。</p></div><button id="financeToolsClose" type="button" class="secondary-button">关闭</button></header><div class="finance-batch-ready"><strong id="financeBatchReady">0</strong><span>张可查验</span></div><dl id="financeBatchSkips" class="finance-batch-skips"></dl><p id="financeBatchLast" class="finance-batch-last" hidden></p><p id="financeApiConfigState" role="status"></p><p class="finance-verify-note">向柠檬云提交票号、日期、金额及校验码等字段，按账户额度计费，不上传原件。同票不重复提交。</p><footer><button id="financeApiSettings" class="secondary-button" type="button">配置密钥</button><button id="financeApiBatch" class="primary-button" type="button">开始查验</button></footer></div></dialog>
@@ -273,8 +274,21 @@
   <script src="./vendor/pdf-lib.min.js"></script>
   <script src="./vendor/tesseract.min.js"></script>
   <script src="./desktop.js?v=20261129-v041"></script>
-  <script type="module" src="./app.js?v=20261130-v044"></script>
+  <script type="module" src="./app.js?v=20261130-v045"></script>
   <script type="module" src="./usage.js?v=20261129-v041"></script>
   <script type="module" src="./updater.js?v=20261129-v041"></script>
+<aside id="tourCard" class="tour-card" aria-labelledby="tourHeading" hidden>
+  <div class="tour-label" id="tourCount"></div><div role="status" aria-live="polite"><strong id="tourHeading"></strong><p id="tourMessage"></p></div>
+  <div class="tour-actions"><button id="tourSkip" class="secondary-button" type="button">退出引导</button><button id="tourNext" class="secondary-button" type="button" hidden>跳过这一步</button></div>
+</aside>
+<dialog id="batchExportDialog" class="batch-export-dialog" aria-labelledby="batchExportTitle">
+  <header><h2 id="batchExportTitle">导出报销资料</h2></header>
+  <fieldset id="batchFormats"><legend>选择文件格式</legend>
+    <label><input type="checkbox" id="batchPdf"><span><strong>合并 PDF</strong><small>按当前顺序合并票面和附件</small></span></label>
+    <label><input type="checkbox" id="batchExcel"><span><strong>Excel 明细</strong><small>报销模板、金额和对应的 PDF 页码</small></span></label>
+  </fieldset>
+  <p id="batchExportHint" role="status"></p>
+  <footer><button id="batchExportCancel" class="secondary-button" type="button">取消</button><button id="batchExportContinue" class="primary-button" type="button">继续核对</button></footer>
+</dialog>
 </body>
 </html>

@@ -58,7 +58,7 @@ const styles = declaration + '<styleSheet xmlns="' + spreadsheet + '"><numFmts c
   '<cellXfs count="6"><xf xfId="0" borderId="1" applyBorder="1"/><xf xfId="0" borderId="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf xfId="0" borderId="1" numFmtId="164" applyBorder="1" applyNumberFormat="1"/><xf xfId="0" borderId="1" numFmtId="4" applyBorder="1" applyNumberFormat="1"/><xf xfId="0" fontId="1" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf xfId="0" applyAlignment="1"><alignment horizontal="right"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
 
 // XLSX is a ZIP package. These small XML parts use ZIP's uncompressed storage.
-function zip(parts) {
+export function zip(parts, type = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') {
   const chunks = [], directory = [];
   const crcTable = Uint32Array.from({ length: 256 }, (_, i) => {
     for (let bit = 0; bit < 8; bit++) i = (i >>> 1) ^ ((i & 1) ? 0xedb88320 : 0);
@@ -66,7 +66,7 @@ function zip(parts) {
   });
   let offset = 0, directorySize = 0;
   for (const [path, content] of Object.entries(parts)) {
-    const name = encoder.encode(path), data = encoder.encode(content);
+    const name = encoder.encode(path), data = typeof content === 'string' ? encoder.encode(content) : content;
     let crc = 0xffffffff;
     for (const byte of data) crc = (crc >>> 8) ^ crcTable[(crc ^ byte) & 255];
     crc ^= 0xffffffff;
@@ -76,6 +76,7 @@ function zip(parts) {
     central.setUint16(4, 20, true);
     for (const [header, start] of [[local, 4], [central, 6]]) {
       header.setUint16(start, 20, true);
+      header.setUint16(start + 2, 0x0800, true);
       header.setUint16(start + 8, 33, true); // 1980-01-01
       header.setUint32(start + 10, crc, true);
       header.setUint32(start + 14, data.length, true);
@@ -94,7 +95,7 @@ function zip(parts) {
   end.setUint16(10, directory.length / 2, true);
   end.setUint32(12, directorySize, true);
   end.setUint32(16, offset, true);
-  return new Blob([...chunks, ...directory, end.buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  return new Blob([...chunks, ...directory, end.buffer], { type });
 }
 
 export function makeWorkbook(sheet) {
