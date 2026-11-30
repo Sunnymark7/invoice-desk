@@ -56,6 +56,39 @@ test('batch stops after a service permission failure and dirty fields prevent al
  app.run('financeDirty=false');await app.context.runApiVerification(true);assert.equal(calls,1);assert.match(app.context.lastToast,/已停止，1 张未取得结果/);
 });
 
+test('first receipt is visible and selectable before the second verification returns',async t=>{
+ const app=loadApp();t.after(app.cleanup);
+ const first=await importSynthetic(app,'a','12345678901234567890','113.00');
+ const second=await importSynthetic(app,'b','12345678901234567891','113.00');
+ app.node('financeFilter').value='all';
+ app.run("state.activeView='finance'");
+ let releaseSecond, startedSecond;
+ const secondReady=new Promise(resolve=>{startedSecond=resolve;});
+ const secondResult=new Promise(resolve=>{releaseSecond=resolve;});
+ const saved=[];
+ app.context.window.invoiceDesktop={verificationConfigured:async()=>true,cachedVerifications:async()=>saved,verifyInvoice:async request=>{
+   if(request.number===first.number){const result=receipt(first);saved.push(result);return result;}
+   startedSecond();
+   const result=await secondResult;saved.push(result);return result;
+ }};
+ await app.context.hydrateApiVerification();
+ const run=app.context.runApiVerification(true);
+ try{
+   await secondReady;
+   assert.equal(app.node('verificationMeter').value,1);
+   assert.match(app.node('financeList').innerHTML,/信息一致/);
+   assert.match(app.node('financeList').innerHTML,/查验中/);
+   assert.equal(app.run('isLocked()'),true);
+   assert.equal(app.run('canInspectFinance()'),true);
+   app.context.inspectFinanceResult(first.id);
+   assert.match(app.node('financeVerificationBadge').textContent,/信息一致/);
+   assert.equal(app.node('financeExportButton').disabled,true);
+ }finally{releaseSecond(receipt(second));await run;}
+ assert.equal(app.node('verificationMeter').value,2);
+ assert.equal(app.node('verificationActivity').hidden,false);
+ assert.equal(app.run('isLocked()'),false);
+});
+
 test('preflight counts each skipped row once and prefers a complete copy of the same invoice',()=>{
  const valid=record(),invalidCopy={...valid,date:'2026-02-30'},invalid={...valid,number:'33333333333333333333',finance:{checkCode:'123'}};
  const cached={...valid,number:'22222222222222222222'};cached.apiReceipt=receipt(cached);

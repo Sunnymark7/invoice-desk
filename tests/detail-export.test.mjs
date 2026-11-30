@@ -38,6 +38,10 @@ test('preview and workbooks share order, retained invoices and the billable tota
   app.context.refreshDetails();
   assert.match(app.node('detailsTableBody').innerHTML, /第 3–4 页/);
   assert.match(app.node('detailsAttachments').innerHTML, /附件 · 不计报销.*第 1 页/);
+  app.context.setDetailsView(true);
+  assert.equal(app.node('detailsTable').hidden,true);
+  assert.match(app.node('detailsSubmissionTable').innerHTML,/部门\/项目.*实际报销金额.*第 3–4 页.*附件（不计报销）.*第 1 页/);
+  app.context.setDetailsView(false);
   let copied;
   app.context.navigator = { clipboard: { async writeText(text) { copied = text; } } };
   app.run('detailSelection.add(0)');
