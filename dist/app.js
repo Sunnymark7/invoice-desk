@@ -5,7 +5,7 @@ import { extractFinance, financeKey, invoiceTypeLabels, financeAssessment, finan
 import { recognizeScan, releaseScanWorker } from './ocr-client.js?v=20261125-finance-final';
 import { clipboardFiles, isTextPasteTarget } from './import-clipboard.js?v=20261125-finance-page';
 import { auditInvoices } from './audit-plugin.js?v=20261129-lemon';
-import { makeWorkbook } from './workbook.js?v=20261130-v042';
+import { makeWorkbook } from './workbook.js?v=20261130-v043';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = './vendor/pdf.worker.min.mjs';
 
@@ -3198,7 +3198,7 @@ async function exportFinanceWorkbook() {
   totalRow[13]=(totals.candidate/100).toFixed(2);totalRow[14]=(totals.confirmed/100).toFixed(2);
   state.exporting=true;state.exportKind='finance';render();el('financeExportButton').disabled=true;
   try {
-    const workbook = buildInvoiceWorkbook({header,entries:financeEntries,total:totalRow,title:'财务审查明细表',moneyColumns:[2,9,10,12,13,14],widths:[11,21,19,19,22,25,30,25,32,18,16,18,15,18,19,22,24,25,32,18,26,34,18],extraSummary:[['专票候选税额',totalRow[13]],['财务确认抵扣额',totalRow[14]]]});
+    const workbook = buildInvoiceWorkbook({header,entries:financeEntries,total:totalRow,title:'财务审查明细表',dateColumn:1,amountColumn:2,moneyColumns:[2,9,10,12,13,14],widths:[11,21,19,19,22,25,30,25,32,18,16,18,15,18,19,22,24,25,32,18,26,34,18]});
     if (await downloadBlob(workbook, '财务审查-' + dateStamp() + '.xlsx') !== false) el('financeMessage').textContent='整批财务审查明细已导出';
   }
   catch {el('financeMessage').textContent='导出失败，请重试';}
@@ -3384,15 +3384,13 @@ function buildExportIndex() {
 }
 
 function formatExportDate(date) {
-  if (!isValidDate(date)) return '';
-  const [year, month, day] = date.split('-');
-  return year + '年' + month + '月' + day + '日';
+  return isValidDate(date) ? date : '';
 }
 
 function buildDetailSnapshot() {
   const {entries,validPdf} = buildExportIndex();
   return {validPdf,header:detailColumns.map(([,label])=>label),entries:entries.map(({record,index,included,attachment,amount,pdfPages,countedAmount})=>({
-    attachment,countedAmount,
+    attachment,countedAmount,ticketType:attachment ? '附件' : invoiceTypeLabels[record.finance?.type] || '票种待核对',
     row:[index+1, formatExportDate(record.date), amount, pdfPages, record.category, record.seller||'', record.number||'', included?'是':'否', Number.isFinite(record.amount)?record.amount.toFixed(2):'', record.source, attachment?'附件':record.status==='ready'?record.confirmed?'已人工核对':'已识别':'待核对', record.buyer||'', record.buyerTaxId||'', attachment?'附件 · 不计金额':buyerReviewLabel(record)]
   }))};
 }
@@ -3420,23 +3418,21 @@ function detailRows(snapshot, selection = null) {
   return groupedExportRows(snapshot.header, entries, totalRow);
 }
 
-function buildInvoiceWorkbook({header,entries,total,title,moneyColumns,widths,extraSummary=[]}) {
-  const detail = { headers:header, dateColumn:1, moneyColumns, widths };
+function buildInvoiceWorkbook({header,entries,total,title,dateColumn,amountColumn,moneyColumns,widths}) {
   const rows = entries.filter(entry => !entry.attachment).map(entry => entry.row);
   const attachments = entries.filter(entry => entry.attachment).map(entry => entry.row);
-  const summary = [
-    ['票据明细（条）',rows.length],
-    ['附件（条）',attachments.length],
-    ...extraSummary
-  ];
-  const amount = total[2];
-  const detailTotal = [...total];
-  if (rows.length) detailTotal[2] = {formula:'SUM(C4:C' + (rows.length + 3) + ')',amount};
-  return makeWorkbook([
-    {name:'汇总表',title:'费用报销汇总表',headers:['项目','数值'],rows:summary,widths:[28,22],total:['实际报销合计',{formula:"'明细表'!C" + (rows.length + 4),amount}],summary:true},
-    {...detail,name:'明细表',title,rows,total:detailTotal},
-    {...detail,name:'附件',title:'附件清单（不计报销）',rows:attachments}
-  ]);
+  return makeWorkbook({title,headers:header,rows,attachments,total,dateColumn,amountColumn,moneyColumns,widths});
+}
+
+function reimbursementWorkbook(entries) {
+  const header = ['序号','部门/项目','一级科目','二级科目','票据类型','发票/收据金额','发票/收据开具时间','实际报销金额','备注','合并 PDF 页码','发票号码或凭证号'];
+  const submissionEntries = entries.map(({row,attachment,ticketType}) => {
+    const [position,date,amount,pdfPages,category,,number,included,faceAmount,source,status] = row;
+    const note = attachment ? source : [category, status === '待核对' ? status : '', included === '否' ? '未计入报销' : ''].filter(Boolean).join(' · ');
+    return {attachment,row:[position,'','','',ticketType,faceAmount,date,amount,note,pdfPages,number]};
+  });
+  const total = ['', '合计','','','','','',detailTotal(entries)];
+  return buildInvoiceWorkbook({header,entries:submissionEntries,total,title:'费用报销明细表',dateColumn:6,amountColumn:7,moneyColumns:[5,7],widths:[7,15,13,21,23,17,23,18,36,19,25]});
 }
 
 function openDetails() {
@@ -3505,15 +3501,14 @@ async function copyDetails(selectedOnly) {
 async function exportDetailsWorkbook(snapshot = null) {
   if (isLocked()) return toast('正在处理批次，请稍后导出');
   if (previewDirty) return toast('请先保存或重置核对修改，再导出明细');
-  const {header,entries} = snapshot || buildDetailSnapshot();
-  const total = ['', '报销合计', detailTotal(entries)];
+  const {entries} = snapshot || buildDetailSnapshot();
   state.exporting = true;
   state.exportKind = 'xlsx';
   el('detailsDownloadButton').disabled = true;
   el('detailsDownloadButton').textContent = '正在保存…';
   render();
   try {
-    const workbook = buildInvoiceWorkbook({header,entries,total,title:'费用报销明细表',moneyColumns:[2,8],widths:[11,21,19,19,16,32,25,17,18,33,18,32,25,31]});
+    const workbook = reimbursementWorkbook(entries);
     const saved = await downloadBlob(workbook, '报销明细-' + dateStamp() + '.xlsx');
     if (saved !== false) { toast('明细已导出'); el('detailsCopyStatus').textContent = '整批明细已导出'; }
   } catch (error) { console.error(error); toast('明细保存失败，请重试'); el('detailsCopyStatus').textContent = '明细保存失败，请重试'; }

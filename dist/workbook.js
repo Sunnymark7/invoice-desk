@@ -14,13 +14,11 @@ function columnName(index) {
 }
 
 function makeCell(value, index, row, style, dateColumn, moneyColumns) {
-  if (value === '' || value == null) return '';
   const ref = columnName(index) + row;
+  if (value === '' || value == null) return '<c r="' + ref + '" s="' + style + '"/>';
   if (typeof value === 'object' && value.formula) return '<c r="' + ref + '" s="3"><f>' + xml(value.formula) + '</f><v>' + value.amount + '</v></c>';
-  const date = dateColumn ? /^(\d{4})年(\d{2})月(\d{2})日$/.exec(value) : null;
-  if (date && date[1] >= '1900') {
-    const iso = date.slice(1).join('-');
-    const serial = Date.parse(iso) / 86400000 + (iso < '1900-03-01' ? 25568 : 25569);
+  if (dateColumn && /^\d{4}-\d{2}-\d{2}$/.test(value) && value >= '1900-01-01') {
+    const serial = Date.parse(value) / 86400000 + (value < '1900-03-01' ? 25568 : 25569);
     return '<c r="' + ref + '" s="2"><v>' + serial + '</v></c>';
   }
   if (moneyColumns.has(index) && typeof value === 'string' && /^-?\d+(?:\.\d+)?$/.test(value)) value = Number(value);
@@ -28,24 +26,36 @@ function makeCell(value, index, row, style, dateColumn, moneyColumns) {
   return '<c r="' + ref + '" s="' + style + '" t="inlineStr"><is><t xml:space="preserve">' + xml(value) + '</t></is></c>';
 }
 
-function makeSheet({ title, headers, rows, dateColumn, moneyColumns = [], widths = [], total, summary = false }) {
+function makeSheet({ title, headers, rows, dateColumn, amountColumn, moneyColumns, widths, total, attachments }) {
   const money = new Set(moneyColumns);
   const plain = new Set();
   const last = columnName(headers.length - 1);
   const columns = headers.map((_, i) => '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + (widths[i] ?? 21) + '" customWidth="1"/>').join('');
-  const body = [[title], ['单位：元'], headers, ...rows, ...(total ? [total] : [])].map((values, index) => {
+  const invoiceEnd = rows.length + 4;
+  const attachmentHeading = invoiceEnd + 2;
+  const totalRow = [...total];
+  if (rows.length) {
+    const amount = columnName(amountColumn);
+    totalRow[amountColumn] = { formula:'ROUND(SUM(' + amount + '5:' + amount + invoiceEnd + '),2)', amount:total[amountColumn] };
+  }
+  const body = [[title], [], ['单位：元'], headers, ...rows, totalRow, ...(attachments.length ? [['附件（不计报销）'], ...attachments] : [])].map((values, index) => {
     const row = index + 1;
-    const style = row === 1 ? 4 : row === 3 || (total && index === rows.length + 3) ? 1 : 0;
-    return '<row r="' + row + '">' + values.map((value, col) => makeCell(value, col, row, style, row > 3 && col === dateColumn, row > 3 ? money : plain)).join('') + '</row>';
+    const style = row === 1 ? 4 : row === 3 ? 5 : row === 4 || row === invoiceEnd + 1 || row === attachmentHeading ? 1 : 0;
+    const cellCount = row < 4 || row === attachmentHeading ? values.length : headers.length;
+    const cells = Array.from({length:cellCount}, (_, col) => makeCell(values[col], col, row, style, row > 4 && col === dateColumn, row > 4 ? money : plain));
+    return '<row r="' + row + '">' + cells.join('') + '</row>';
   }).join('');
-  return declaration + '<worksheet xmlns="' + spreadsheet + '"><sheetViews><sheetView workbookViewId="0"><pane ySplit="3" topLeftCell="A4" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>' + columns + '</cols><sheetData>' + body + '</sheetData>' +
-    (rows.length && !summary ? '<autoFilter ref="A3:' + last + (rows.length + 3) + '"/>' : '') + '<mergeCells count="2"><mergeCell ref="A1:' + last + '1"/><mergeCell ref="A2:' + last + '2"/></mergeCells></worksheet>';
+  const mergedRows = [1, 2, 3, ...(attachments.length ? [attachmentHeading] : [])];
+  return declaration + '<worksheet xmlns="' + spreadsheet + '"><sheetViews><sheetView workbookViewId="0"><pane ySplit="4" topLeftCell="A5" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>' + columns + '</cols><sheetData>' + body + '</sheetData>' +
+    (rows.length ? '<autoFilter ref="A4:' + last + invoiceEnd + '"/>' : '') +
+    '<mergeCells count="' + mergedRows.length + '">' + mergedRows.map(row => '<mergeCell ref="A' + row + ':' + last + row + '"/>').join('') + '</mergeCells></worksheet>';
 }
 
-const styles = declaration + '<styleSheet xmlns="' + spreadsheet + '"><numFmts count="1"><numFmt numFmtId="164" formatCode="yyyy&quot;年&quot;mm&quot;月&quot;dd&quot;日&quot;"/></numFmts>' +
-  '<fonts count="3"><font><sz val="11"/><name val="微软雅黑"/></font><font><b/><sz val="11"/><name val="微软雅黑"/></font><font><b/><sz val="15"/><name val="微软雅黑"/></font></fonts>' +
-  '<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFE5F3EE"/><bgColor indexed="64"/></patternFill></fill></fills>' +
-  '<borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="5"><xf xfId="0"/><xf xfId="0" fontId="1" fillId="2" applyFont="1" applyFill="1"/><xf xfId="0" numFmtId="164" applyNumberFormat="1"/><xf xfId="0" numFmtId="4" applyNumberFormat="1"/><xf xfId="0" fontId="2" applyFont="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+const styles = declaration + '<styleSheet xmlns="' + spreadsheet + '"><numFmts count="1"><numFmt numFmtId="164" formatCode="yyyy-mm-dd"/></numFmts>' +
+  '<fonts count="2"><font><sz val="11"/><name val="宋体"/></font><font><b/><sz val="12"/><name val="微软雅黑"/></font></fonts>' +
+  '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>' +
+  '<borders count="2"><border/><border><left style="thin"/><right style="thin"/><top style="thin"/><bottom style="thin"/></border></borders><cellStyleXfs count="1"><xf/></cellStyleXfs>' +
+  '<cellXfs count="6"><xf xfId="0" borderId="1" applyBorder="1"/><xf xfId="0" borderId="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf xfId="0" borderId="1" numFmtId="164" applyBorder="1" applyNumberFormat="1"/><xf xfId="0" borderId="1" numFmtId="4" applyBorder="1" applyNumberFormat="1"/><xf xfId="0" fontId="1" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf xfId="0" applyAlignment="1"><alignment horizontal="right"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
 
 // XLSX is a ZIP package. These small XML parts use ZIP's uncompressed storage.
 function zip(parts) {
@@ -87,18 +97,18 @@ function zip(parts) {
   return new Blob([...chunks, ...directory, end.buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
 }
 
-export function makeWorkbook(sheets) {
+export function makeWorkbook(sheet) {
   const override = (path, type) => '<Override PartName="/' + path + '" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.' + type + '+xml"/>';
   const relationship = (id, type, target) => '<Relationship Id="' + id + '" Type="' + relationships + '/' + type + '" Target="' + target + '"/>';
   const rels = contents => declaration + '<Relationships xmlns="' + packageRelationships + '">' + contents + '</Relationships>';
-  const sheetPath = index => 'worksheets/sheet' + (index + 1) + '.xml';
+  const sheetPath = 'worksheets/sheet1.xml';
   const parts = {
-    '[Content_Types].xml': declaration + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>' + override('xl/workbook.xml', 'sheet.main') + override('xl/styles.xml', 'styles') + sheets.map((_, i) => override('xl/' + sheetPath(i), 'worksheet')).join('') + '</Types>',
+    '[Content_Types].xml': declaration + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>' + override('xl/workbook.xml', 'sheet.main') + override('xl/styles.xml', 'styles') + override('xl/' + sheetPath, 'worksheet') + '</Types>',
     '_rels/.rels': rels(relationship('rId1', 'officeDocument', 'xl/workbook.xml')),
-    'xl/workbook.xml': declaration + '<workbook xmlns="' + spreadsheet + '" xmlns:r="' + relationships + '"><bookViews><workbookView/></bookViews><sheets>' + sheets.map((sheet, i) => '<sheet name="' + xml(sheet.name) + '" sheetId="' + (i + 1) + '" r:id="rId' + (i + 1) + '"/>').join('') + '</sheets></workbook>',
-    'xl/_rels/workbook.xml.rels': rels(sheets.map((_, i) => relationship('rId' + (i + 1), 'worksheet', sheetPath(i))).join('') + relationship('rIdStyles', 'styles', 'styles.xml')),
-    'xl/styles.xml': styles
+    'xl/workbook.xml': declaration + '<workbook xmlns="' + spreadsheet + '" xmlns:r="' + relationships + '"><bookViews><workbookView/></bookViews><sheets><sheet name="明细表" sheetId="1" r:id="rId1"/></sheets></workbook>',
+    'xl/_rels/workbook.xml.rels': rels(relationship('rId1', 'worksheet', sheetPath) + relationship('rIdStyles', 'styles', 'styles.xml')),
+    'xl/styles.xml': styles,
+    ['xl/' + sheetPath]: makeSheet(sheet)
   };
-  sheets.forEach((sheet, i) => { parts['xl/' + sheetPath(i)] = makeSheet(sheet); });
   return zip(parts);
 }

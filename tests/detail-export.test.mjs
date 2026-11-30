@@ -24,10 +24,10 @@ test('preview and workbooks share order, retained invoices and the billable tota
   assert.equal(snapshot.entries.length, 3);
   const firstFour = row => Array.from(row.slice(0, 4));
   assert.deepEqual(firstFour(rows[0]), ['批次序号', '开票日期', '报销金额（元）', '合并 PDF 页码']);
-  assert.deepEqual(firstFour(rows[1]), [2, '2026年01月01日', '144.29', '第 2 页']);
-  assert.deepEqual(firstFour(rows[2]), [3, '2026年01月01日', '21.16', '第 3–4 页']);
+  assert.deepEqual(firstFour(rows[1]), [2, '2026-01-01', '144.29', '第 2 页']);
+  assert.deepEqual(firstFour(rows[2]), [3, '2026-01-01', '21.16', '第 3–4 页']);
   assert.equal(rows[3][0], '附件（不计报销）');
-  assert.deepEqual(firstFour(rows[4]), [1, '2026年01月01日', '', '第 1 页']);
+  assert.deepEqual(firstFour(rows[4]), [1, '2026-01-01', '', '第 1 页']);
   assert.equal(rows[4][snapshot.header.indexOf('是否计入合计')], '否');
   assert.equal(rows[4][snapshot.header.indexOf('票面金额（元）')], '50.00');
   assert.equal(rows.at(-1)[2], '165.45');
@@ -49,9 +49,10 @@ test('preview and workbooks share order, retained invoices and the billable tota
   await app.context.exportFinanceWorkbook();
   const finance = await app.context.download.blob.text();
   assert.match(app.context.download.name, /\.xlsx$/);
-  assert.match(finance, /<c r="B4" s="2"><v>46023<\/v><\/c>/);
+  assert.match(finance, /<c r="B5" s="2"><v>46023<\/v><\/c>/);
   assert.match(finance, /第 3–4 页/);
-  assert.match(finance, /附件清单（不计报销）/);
+  assert.match(finance, /附件（不计报销）/);
+  assert.doesNotMatch(finance, /sheet2\.xml/);
   await app.context.mergePdfs();
   assert.match(app.context.download.name, /2张-165\.45元-合并发票\.pdf/);
   app.context.mergedBytes = await app.context.download.blob.arrayBuffer();
@@ -69,8 +70,13 @@ test('preview and workbooks share order, retained invoices and the billable tota
   await app.context.exportDetailsWorkbook(snapshot);
   const workbook = await app.context.download.blob.text();
   assert.match(workbook, /^PK/);
-  assert.match(workbook, /<f>SUM\(C4:C5\)<\/f><v>165\.45<\/v>/);
-  assert.match(workbook, /<c r="G4" s="0" t="inlineStr"><is><t xml:space="preserve">22222222222222222222<\/t>/);
+  assert.match(workbook, /formatCode="yyyy-mm-dd"/);
+  assert.match(workbook, /<c r="G5" s="2"><v>46023<\/v><\/c>/);
+  assert.match(workbook, /<c r="H7" s="3"><f>ROUND\(SUM\(H5:H6\),2\)<\/f><v>165\.45<\/v>/);
+  assert.match(workbook, /<c r="K5" s="0" t="inlineStr"><is><t xml:space="preserve">22222222222222222222<\/t>/);
+  assert.match(workbook, /<mergeCell ref="A8:K8"\/>/);
+  assert.match(workbook, /<c r="H9" s="0"\/>/);
+  assert.doesNotMatch(workbook, /sheet2\.xml|汇总表/);
   assert.doesNotMatch(workbook, /<v>999/);
 });
 
@@ -86,7 +92,7 @@ test('selected copying preserves invoice numbers, escapes line breaks and does n
   assert.equal(rows.length, 3);
   assert.equal(rows[1].split('\t').length, rows[0].split('\t').length);
   assert.match(rows[1], /01111111111111111111/);
-  assert.match(rows[1], /2026年01月01日/);
+  assert.match(rows[1], /2026-01-01/);
   assert.doesNotMatch(copied, /22222222222222222222/);
   assert.match(rows[2], /21\.16/);
   assert.match(app.node('detailsCopyStatus').textContent, /已复制 1/);
@@ -97,7 +103,7 @@ test('selected copying preserves invoice numbers, escapes line breaks and does n
 test('issue dates preserve calendar values and leave missing or invalid dates blank in exports', async t => {
   const app = loadApp(); t.after(app.cleanup);
   await importSynthetic(app, 'a', '11111111111111111111');
-  for (const [date, formatted] of [['2024-02-29', '2024年02月29日'], ['2026-09-03', '2026年09月03日'], ['2026-02-29', ''], ['', '']]) {
+  for (const [date, formatted] of [['2024-02-29', '2024-02-29'], ['2026-09-03', '2026-09-03'], ['2026-02-29', ''], ['', '']]) {
     app.run('state.records[0].date = ' + JSON.stringify(date));
     assert.equal(app.context.buildDetailSnapshot().entries[0].row[1], formatted);
   }

@@ -2,7 +2,7 @@
   <img src="dist/assets/yuansi-brand.png" width="420" alt="Ysneuro 元思科技">
   <h1>票据台 · Ysneuro</h1>
   <p>把零散票据整理成一份可核对、可追溯的报销材料。</p>
-  <p><a href="https://sunnymark7.github.io/invoice-desk/">打开网页版</a> · <a href="https://github.com/Sunnymark7/invoice-desk/releases/tag/v0.4.2">下载 Windows 版</a> · <a href="docs/known-issues.md">已知问题</a></p>
+  <p><a href="https://sunnymark7.github.io/invoice-desk/">打开网页版</a> · <a href="https://github.com/Sunnymark7/invoice-desk/releases/tag/v0.4.3">下载 Windows 版</a> · <a href="docs/known-issues.md">已知问题</a></p>
 </div>
 
 票据在本机解析，支持 **PDF、OFD、JPG、PNG、WebP**。浏览器打开即可使用，也提供 Windows 桌面版。当前发布者标识为 **Ysneuro**。
@@ -41,7 +41,7 @@
 | 清空本批 | 清除本机批次和草稿，无法撤销；磁盘原文件不变 |
 
 合并文件名：`导出时间-张数-总金额-合并发票.pdf`。附件不计入金额，多页同票不重复累计。
-报销与财务明细导出为 Excel 工作簿，包含汇总表、明细表和附件。开票日期和实际报销金额并排，日期以「2026年09月02日」显示并支持排序，未识别日期留空。页码以**当前顺序导出的整批 PDF**为准，调整顺序或增删票面后，请重新导出配套明细与 PDF。
+报销与财务导出的 Excel 工作簿各只有一张「明细表」。费用报销明细沿用提交模板的字段，部门/项目及会计科目留待填写。开票日期以「2026-09-02」显示并支持排序，附件在同表下方列出，不计入报销。页码以**当前顺序导出的整批 PDF**为准，调整顺序或增删票面后，请重新导出配套明细与 PDF。
 
 ## 独立财务审查
 
@@ -70,7 +70,7 @@ Windows 桌面版支持 **柠檬云 API 查验**。新版财务审查在顶部�
 
 ## Windows 下载与更新
 
-从 [Windows v0.4.2](https://github.com/Sunnymark7/invoice-desk/releases/tag/v0.4.2) 下载 `invoice-desk_0.4.2_x64-setup.exe` 并手动安装。网页版右上角也有下载入口。此版本通过手动安装分发，应用内更新仍使用已有的签名渠道。
+从 [Windows v0.4.3](https://github.com/Sunnymark7/invoice-desk/releases/tag/v0.4.3) 下载 `invoice-desk_0.4.3_x64-setup.exe` 并手动安装。网页版右上角也有下载入口。此版本通过手动安装分发，应用内更新仍使用已有的签名渠道。
 
 - 每次启动桌面版都会检查更新；没有更新时右上角只显示版本号，有更新则弹窗提示。正在核对票据时，提示会等核对窗口关闭后再出现。
 - 安装器使用 Ysneuro Logo，软件图标保持原样。首次安装优先选择可用的本机 D 盘：`D:\Ysneuro\InvoiceDesk`；没有可用 D 盘时使用当前用户的默认目录。升级保留原安装路径，也可手动选择。
