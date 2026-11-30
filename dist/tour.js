@@ -23,7 +23,7 @@ function contracted(from,to) {
   return {left:x-diameter/2,top:y-diameter/2,width:diameter,height:diameter};
 }
 
-export function createTour(steps, firstStep) {
+export function createTour(steps, firstStep, onFinish) {
   const card = document.getElementById('tourCard');
   const spotlight = document.getElementById('tourSpotlight');
   const title = document.getElementById('tourHeading');
@@ -136,7 +136,7 @@ export function createTour(steps, firstStep) {
     hideSpotlight();
     card.hidden=true;
     document.body.append(spotlight,card);
-    try { localStorage.setItem(storageKey,'done'); } catch { /* Storage can be disabled. */ }
+    onFinish();
   }
 
   document.getElementById('tourSkip').addEventListener('click',finish);
@@ -156,12 +156,16 @@ export function createTour(steps, firstStep) {
 
   return {
     start() { show(firstStep()); },
-    autoStart() {
-      try { if(localStorage.getItem(storageKey))return; } catch { /* Still allow onboarding. */ }
-      show(firstStep());
-    },
     advance(from,to) { if(active===from)show(to); },
     finishFrom(from) { if(active===from)finish(); },
     refresh
   };
+}
+
+export function tourSeen() {
+  try { return localStorage.getItem(storageKey)==='done'; } catch { return false; }
+}
+
+export function markTourSeen() {
+  try { localStorage.setItem(storageKey,'done'); } catch { /* Storage can be disabled. */ }
 }

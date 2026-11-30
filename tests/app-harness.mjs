@@ -18,7 +18,7 @@ export function loadApp() {
       classList: { add() {}, remove() {}, toggle() {} }, setPointerCapture() {}, hasPointerCapture() { return false; } });
     return nodes.get(id);
   };
-  const context = vm.createContext({ ...audit,...clipboard,...scan, ...finance, makeWorkbook, zip, Uint8Array, console, crypto: webcrypto, Intl, URL, Blob, Map, Set,
+  const context = vm.createContext({ ...audit,...clipboard,...scan, ...finance, makeWorkbook, zip, Uint8Array, console, crypto: webcrypto, Intl, URL, URLSearchParams, Blob, Map, Set,
     setTimeout(fn, ms) { const timer = setTimeout(fn, ms); timers.add(timer); return timer; }, clearTimeout,
     requestAnimationFrame:fn=>setTimeout(fn,0),
     document: { getElementById: node, querySelector(){return null;},querySelectorAll() { return []; }, addEventListener() {} },

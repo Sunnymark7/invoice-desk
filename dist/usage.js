@@ -75,4 +75,6 @@ export function mountVisitors(doc, config, location, desktop = false) {
   }
 }
 
-if (typeof document !== 'undefined') mountVisitors(document, usageConfig, window.location, Boolean(window.invoiceDesktop));
+if (typeof document !== 'undefined' && new URLSearchParams(window.location.search).get('tour') !== 'demo') {
+  mountVisitors(document, usageConfig, window.location, Boolean(window.invoiceDesktop));
+}

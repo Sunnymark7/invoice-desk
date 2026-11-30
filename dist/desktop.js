@@ -1,5 +1,5 @@
 // Desktop exports use a native save dialog; browser downloads keep working.
-if (window.__TAURI__?.core?.invoke) {
+if (window.__TAURI__?.core?.invoke && new URLSearchParams(window.location.search).get('tour') !== 'demo') {
   window.invoiceDesktop = {
     nativeDrops: true,
     async version() { return window.__TAURI__.app.getVersion(); },

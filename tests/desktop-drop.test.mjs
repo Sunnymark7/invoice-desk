@@ -6,8 +6,8 @@ import test from 'node:test';
 test('native window drops become local File objects and cancelled drags import nothing', async () => {
   let handleDrop;
   const invoked = [];
-  const context = vm.createContext({ File, Uint8Array, atob,
-    window: { __TAURI__: {
+  const context = vm.createContext({ File, Uint8Array, atob, URLSearchParams,
+    window: { location:{search:''}, __TAURI__: {
       core: { invoke: async (command, args) => { invoked.push({ command, args }); return { name: args.path.split('/').at(-1), dataBase64: btoa('%PDF-test') }; } },
       webview: { getCurrentWebview: () => ({ onDragDropEvent: async handler => { handleDrop = handler; return () => {}; } }) }
     } }
@@ -24,4 +24,10 @@ test('native window drops become local File objects and cancelled drags import n
   assert.equal(await batches[0][0].text(), '%PDF-test');
   assert.ok(invoked.every(call => call.command === 'read_import_file'));
   assert.deepEqual(hovered, [true, false, false]);
+});
+
+test('the virtual invoice tour has no desktop bridge', () => {
+  const context = vm.createContext({URLSearchParams,window:{location:{search:'?tour=demo&platform=desktop'},__TAURI__:{core:{invoke(){throw Error('unexpected native call');}}}}});
+  vm.runInContext(fs.readFileSync(new URL('../dist/desktop.js', import.meta.url), 'utf8'), context);
+  assert.equal(context.window.invoiceDesktop, undefined);
 });

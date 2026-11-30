@@ -1607,7 +1607,7 @@ body.has-files #resultsPanel::after{position:absolute;right:28px;bottom:24px;wid
 #batchExportHint{font-size:.875rem;min-height:1.5em;margin:14px 0}
 .batch-export-dialog footer{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
 .batch-export-dialog footer button,.tour-actions button{min-height:44px}
-.tour-start{margin-top:8px}
+.tour-start{white-space:nowrap}
 .tour-spotlight{position:fixed;z-index:10000;pointer-events:none;border-radius:12px;outline:3px solid #ffc052;box-shadow:0 0 0 150vmax #14252178,0 0 16px 4px #ffc05260;contain:layout style}
 .tour-spotlight[hidden]{display:none}
 .tour-card{position:fixed;z-index:10001;width:min(320px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto;padding:14px 16px;border:1px solid #dda747;border-radius:14px;background:#fffdf6;color:#312710;box-shadow:0 12px 38px #171d183d}
@@ -1620,3 +1620,14 @@ body.has-files #resultsPanel::after{position:absolute;right:28px;bottom:24px;wid
 .tour-target{outline:2px solid #b07820!important;outline-offset:2px}
 button.tour-target:not(:disabled):not(.invoice-page-preview),select.tour-target:not(:disabled){background:#ffdfa0!important;color:#422904!important;border-color:#a66d0e!important}
 .tour-target:focus-visible{outline:3px solid #673e05!important}
+.tour-workspace{position:fixed;inset:0;margin:0;padding:0;border:0;width:100%;height:100%;max-width:none;max-height:none;overflow:hidden;background:#f4f8f7}
+.tour-workspace iframe{display:block;border:0;width:100%;height:100%}
+.tour-demo .corner-tools,.tour-demo [data-paste-image],.tour-demo #startTourButton,.tour-demo #featureGuideButton,.tour-demo .finance-manual-verification{display:none!important}
+.tour-demo .tour-label,.tour-demo #tourHeading{display:block;padding-inline-end:42px}
+.tour-close{position:absolute;top:8px;right:8px;width:40px;height:40px;display:grid;place-items:center;background:transparent;color:#684810;border:0;border-radius:9px;cursor:pointer}
+.tour-close:hover{background:#f5e8c8}
+.tour-close svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+.feature-demo{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 14px;margin:0 0 18px;background:#edf6f1;border-radius:10px}
+.feature-demo p{margin:0;font-size:.875rem}
+.feature-demo button{flex:none}
+@media(max-width:520px){.feature-demo{align-items:flex-start;flex-direction:column}}
