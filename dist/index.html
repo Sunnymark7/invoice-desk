@@ -6,7 +6,7 @@
   <meta name="description" content="在浏览器本地识别、核对、汇总并合并 PDF 发票。">
   <title>票据台</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23151b2b'/%3E%3Cpath d='M19 13h26v38l-5-3-4 3-4-3-4 3-4-3-5 3V13Z' fill='%23f6f3eb'/%3E%3Cpath d='M25 23h14M25 31h14M25 39h8' stroke='%23e56f3e' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="./styles.css?v=20261130-finance">
+  <link rel="stylesheet" href="./styles.css?v=20261130-export">
 </head>
 <body>
 <div class="corner-tools"><a id="desktopDownload" class="usage-chip" href="https://github.com/Sunnymark7/invoice-desk/releases/download/v0.4.1/invoice-desk_0.4.1_x64-setup.exe" target="_blank" rel="noopener noreferrer">下载 Windows 版</a><button id="updateButton" class="usage-chip" type="button" hidden>检查更新</button><button class="usage-chip usage-corner" type="button" data-usage-button><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3M16 5a3 3 0 0 1 0 6M17 14a5 5 0 0 1 4 5v2"/></svg><span>今日访客</span><strong data-usage-count>加载中</strong></button></div>
@@ -146,13 +146,14 @@
   <dialog id="detailsDialog" class="details-dialog" aria-labelledby="detailsTitle" aria-describedby="detailsSummary">
     <div class="details-shell">
       <header class="details-header"><div><h2 id="detailsTitle">票据明细</h2><p id="detailsSummary"></p></div><button id="closeDetailsButton" class="icon-button" type="button" aria-label="关闭明细">×</button></header>
-      <p class="details-hint">可选中文字复制，或勾选票据后复制整行。</p>
+      <p id="detailsHint" class="details-hint"></p>
       <div class="details-table-scroll" role="region" aria-label="整批票据明细表，可横向滚动" tabindex="0">
-        <table class="details-table">
+        <table id="detailsTable" class="details-table">
           <caption class="sr-only">按当前排列顺序显示整批票据；附件和未识别金额不重复计入合计。</caption>
-          <thead><tr><th class="detail-check" scope="col"><label><input id="detailsSelectAll" type="checkbox" aria-label="全选明细"></label></th><th scope="col">序号</th><th scope="col">开票日期</th><th scope="col">票据类别</th><th scope="col">销售方</th><th scope="col">发票号码或凭证号</th><th scope="col">金额（元）</th><th scope="col">计入合计</th><th scope="col">来源文件</th><th scope="col">识别状态</th><th scope="col">购买方（发票抬头）</th><th scope="col">购买方税号</th><th scope="col">购买方核对状态</th></tr></thead>
+          <thead><tr><th class="detail-check" scope="col"><label><input id="detailsSelectAll" type="checkbox" aria-label="全选明细"></label></th><th class="detail-position" scope="col">批次序号</th><th scope="col">开票日期</th><th class="detail-amount" scope="col">报销金额（元）</th><th class="detail-pdf-pages" scope="col">合并 PDF 页码</th><th scope="col">票据类别</th><th scope="col">销售方</th><th scope="col">发票号码或凭证号</th><th scope="col">是否计入合计</th><th class="detail-face-amount" scope="col">票面金额（元）</th><th scope="col">来源文件</th><th scope="col">识别状态</th><th scope="col">购买方（发票抬头）</th><th scope="col">购买方税号</th><th scope="col">购买方核对状态</th></tr></thead>
           <tbody id="detailsTableBody"></tbody>
-          <tfoot><tr><th colspan="6" scope="row">整批计入合计（元）</th><td id="detailsTotal" class="detail-amount"></td><td colspan="6"></td></tr></tfoot>
+          <tbody id="detailsAttachments"></tbody>
+          <tfoot><tr><th colspan="3" scope="row">报销合计</th><td id="detailsTotal" class="detail-amount"></td><td colspan="11"></td></tr></tfoot>
         </table>
       </div>
       <footer class="details-footer"><p id="detailsCopyStatus" role="status" aria-live="polite"></p><div class="details-actions"><button id="detailsBuyerCheckButton" class="secondary-button" type="button">检查发票抬头</button><button id="detailsCopySelectedButton" class="secondary-button" type="button" disabled>复制选中</button><button id="detailsCopyAllButton" class="secondary-button" type="button">复制全部</button><button id="detailsDownloadButton" class="primary-button" type="button">下载 CSV</button></div></footer>
@@ -268,7 +269,7 @@
   <script src="./vendor/pdf-lib.min.js"></script>
   <script src="./vendor/tesseract.min.js"></script>
   <script src="./desktop.js?v=20261129-v041"></script>
-  <script type="module" src="./app.js?v=20261130-finance"></script>
+  <script type="module" src="./app.js?v=20261130-export"></script>
   <script type="module" src="./usage.js?v=20261129-v041"></script>
   <script type="module" src="./updater.js?v=20261129-v041"></script>
 </body>

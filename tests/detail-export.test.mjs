@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { loadApp, importSynthetic } from './app-harness.mjs';
 
@@ -7,19 +8,62 @@ test('detail preview and CSV share order, retained invoices and the billable tot
   await importSynthetic(app, 'a', '11111111111111111111', '21.16');
   await importSynthetic(app, 'b', '22222222222222222222', '144.29');
   await importSynthetic(app, 'c', '33333333333333333333', '50.00');
-  app.run("state.records[0].pages=[1,2];state.units.splice(1,0,{...state.units[0],id:'continuation',page:2});state.records[2].included=false;state.records[2].status='attachment';reviewFilter='review';");
+  app.run("state.records[0].pages=[1,2];state.units.splice(1,0,{...state.units[0],id:'continuation',page:2});state.records[2].category='附件';reviewFilter='review';");
   app.context.moveRecordToPosition(app.run('state.records[1].id'), 1);
+  app.context.moveRecordToPosition(app.run("state.records.find(record => record.fileId === 'c').id"), 1);
+  app.run(readFileSync(new URL('../dist/vendor/pdf-lib.min.js', import.meta.url), 'utf8'));
+  app.run('window.PDFLib = globalThis.PDFLib');
+  const { PDFDocument } = app.context.window.PDFLib;
+  for (const [id, widths] of [['a', [201, 202]], ['b', [301]], ['c', [401]]]) {
+    const pdf = await PDFDocument.create();
+    for (const width of widths) pdf.addPage().setSize(width, 500);
+    app.run("state.files.find(file => file.id === '" + id + "')").pdfBytes = await pdf.save();
+  }
   const snapshot = app.context.buildDetailSnapshot();
   const rows = app.context.detailRows(snapshot);
   assert.equal(snapshot.entries.length, 3);
-  assert.equal(rows[1][5], '144.29');
-  assert.equal(rows[2][5], '21.16');
-  assert.equal(rows[3][6], '否');
-  assert.equal(rows.at(-1)[5], '165.45');
-  const subset = app.context.detailRows(snapshot, new Set([1, 2]));
-  assert.equal(subset.length, 4);
-  assert.equal(subset[1][0], 2);
-  assert.equal(subset.at(-1)[5], '21.16');
+  const firstFour = row => Array.from(row.slice(0, 4));
+  assert.deepEqual(firstFour(rows[0]), ['批次序号', '开票日期', '报销金额（元）', '合并 PDF 页码']);
+  assert.deepEqual(firstFour(rows[1]), [2, '2026-01-01', '144.29', '第 2 页']);
+  assert.deepEqual(firstFour(rows[2]), [3, '2026-01-01', '21.16', '第 3–4 页']);
+  assert.equal(rows[3][0], '附件（不计报销）');
+  assert.deepEqual(firstFour(rows[4]), [1, '2026-01-01', '', '第 1 页']);
+  assert.equal(rows[4][snapshot.header.indexOf('是否计入合计')], '否');
+  assert.equal(rows[4][snapshot.header.indexOf('票面金额（元）')], '50.00');
+  assert.equal(rows.at(-1)[2], '165.45');
+  const subset = app.context.detailRows(snapshot, new Set([0, 2]));
+  assert.equal(subset.length, 5);
+  assert.deepEqual(firstFour(subset[1]), firstFour(rows[2]));
+  assert.equal(subset.at(-1)[2], '21.16');
+  app.context.refreshDetails();
+  assert.match(app.node('detailsTableBody').innerHTML, /第 3–4 页/);
+  assert.match(app.node('detailsAttachments').innerHTML, /附件 · 不计报销.*第 1 页/);
+  let copied;
+  app.context.navigator = { clipboard: { async writeText(text) { copied = text; } } };
+  app.run('detailSelection.add(0)');
+  await app.context.copyDetails(true);
+  assert.match(copied, /附件（不计报销）/);
+  assert.match(copied, /第 1 页/);
+  assert.doesNotMatch(copied, /144\.29/);
+  assert.match(app.node('detailsCopyStatus').textContent, /已复制 1/);
+  await app.context.exportFinanceCsv();
+  const financeRows = (await app.context.download.blob.text()).split('\r\n');
+  for (const [i, row] of rows.slice(0, -1).entries()) {
+    assert.equal(financeRows[i].split(',').slice(0, 4).join(','), row.slice(0, 4).join(','));
+  }
+  await app.context.mergePdfs();
+  assert.match(app.context.download.name, /2张-165\.45元-合并发票\.pdf/);
+  app.context.mergedBytes = await app.context.download.blob.arrayBuffer();
+  const merged = await PDFDocument.load(app.run('new Uint8Array(mergedBytes)'));
+  assert.deepEqual(Array.from(merged.getPages(), page => page.getWidth()), [401, 301, 201, 202]);
+  app.context.deletePage(app.run('state.units[0].id'));
+  assert.equal(app.context.buildDetailSnapshot().entries[1].row[3], '第 2–3 页');
+  app.context.undoPageDelete();
+  assert.equal(app.context.buildDetailSnapshot().entries[2].row[3], '第 3–4 页');
+  app.run("state.files.find(file => file.id === 'c').pdfBytes = null");
+  const incomplete = app.context.buildDetailSnapshot();
+  assert.equal(incomplete.validPdf, false);
+  assert.ok(incomplete.entries.every(entry => entry.row[3] === ''));
   app.run('state.records[0].amount=999');
   await app.context.exportCsv(snapshot);
   assert.equal(await app.context.download.blob.text(), rows.map(row => row.map(app.context.csvCell).join(',')).join('\r\n'));
@@ -35,7 +79,7 @@ test('selected copying preserves invoice numbers, escapes line breaks and does n
   await app.context.copyDetails(true);
   const rows = copied.split('\r\n');
   assert.equal(rows.length, 3);
-  assert.equal(rows[1].split('\t').length, 12);
+  assert.equal(rows[1].split('\t').length, rows[0].split('\t').length);
   assert.match(rows[1], /01111111111111111111/);
   assert.doesNotMatch(copied, /22222222222222222222/);
   assert.match(rows[2], /21\.16/);

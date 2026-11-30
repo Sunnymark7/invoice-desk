@@ -27,6 +27,13 @@ const invoiceFieldStorageKey = 'invoice-desk.hidden-invoice-fields';
 const invoiceFieldLabels = { title: 'PDF 标题', company: '公司名称', date: '开票时间' };
 const hiddenInvoiceFields = readStoredHiddenInvoiceFields();
 const selectedRecords = new Set();
+const detailColumns = [
+  ['position', '批次序号'], ['date', '开票日期'], ['amount', '报销金额（元）'], ['pdf-pages', '合并 PDF 页码'],
+  ['category', '票据类别'], ['company', '销售方'], ['number', '发票号码或凭证号'], ['included', '是否计入合计'],
+  ['face-amount', '票面金额（元）'], ['source', '来源文件'], ['status', '识别状态'],
+  ['company', '购买方（发票抬头）'], ['tax-id', '购买方税号'], ['buyer-status', '购买方核对状态']
+];
+const detailAmountIndex = detailColumns.findIndex(([key]) => key === 'amount');
 let selectionAnchor = '';
 let previewDirty = false;
 let previewRecordScope = null;
@@ -281,10 +288,10 @@ el('detailsCopySelectedButton').addEventListener('click', () => copyDetails(true
 el('detailsSelectAll').addEventListener('change', event => {
   detailSelection.clear();
   if (event.target.checked) detailSnapshot?.entries.forEach((_, index) => detailSelection.add(index));
-  el('detailsTableBody').querySelectorAll('input').forEach(input => { input.checked = detailSelection.has(Number(input.dataset.detailIndex)); });
+  el('detailsTable').querySelectorAll('[data-detail-index]').forEach(input => { input.checked = detailSelection.has(Number(input.dataset.detailIndex)); });
   updateDetailSelection();
 });
-el('detailsTableBody').addEventListener('change', event => {
+el('detailsTable').addEventListener('change', event => {
   const input = event.target.closest?.('[data-detail-index]');
   if (!input) return;
   const index = Number(input.dataset.detailIndex);
@@ -1374,7 +1381,7 @@ function hasExportablePage(record) {
 }
 
 function countedRecords(records = state.records) {
-  return records.filter(record => record.included && Number.isFinite(record.amount) && hasExportablePage(record));
+  return records.filter(record => record.included && !isFinanceAttachment(record) && Number.isFinite(record.amount) && hasExportablePage(record));
 }
 
 function totalAmount(records) {
@@ -1383,6 +1390,7 @@ function totalAmount(records) {
 
 function matchesReviewFilter(record, filter) {
   if (filter === 'all') return true;
+  if (isFinanceAttachment(record)) return filter === 'attachment';
   if (filter === 'confirmed') return record.status === 'ready' && record.confirmed;
   if (filter === 'ready') return record.status === 'ready' && !record.confirmed;
   return record.status === filter;
@@ -1478,9 +1486,10 @@ function renderInvoiceTable() {
       const units = unitsByRecord.get(record.id) || [];
       const first = units[0];
       const position = recordPositions.get(record.id);
-      const status = record.status === 'review' ? '待核对' : record.status === 'attachment' ? '附件，不计金额' : record.confirmed ? '已人工核对' : '已识别，尚未人工核对';
-      const statusLabel = record.status === 'review' ? '待核对' : record.status === 'attachment' ? '附件' : record.confirmed ? '已核对' : '已识别';
-      const statusClass = record.status === 'review' ? 'review' : record.status === 'attachment' ? 'attachment' : record.confirmed ? 'confirmed' : 'recognized';
+      const attachment = isFinanceAttachment(record);
+      const status = attachment ? '附件，不计金额' : record.status === 'review' ? '待核对' : record.confirmed ? '已人工核对' : '已识别，尚未人工核对';
+      const statusLabel = attachment ? '附件' : record.status === 'review' ? '待核对' : record.confirmed ? '已核对' : '已识别';
+      const statusClass = attachment ? 'attachment' : record.status === 'review' ? 'review' : record.confirmed ? 'confirmed' : 'recognized';
       const disabled = isLocked() ? 'disabled' : '';
       const thumbs = units.map(unit => `<div class="invoice-page"><button class="invoice-page-preview" type="button" data-unit-preview="${unit.id}" aria-label="放大查看${escapeHtml(record.source)}第${unit.page}页${record.confirmed ? '，已人工核对' : ''}"><canvas data-thumb="${unit.id}" aria-hidden="true"></canvas>${record.confirmed ? '<span class="page-confirmed" role="img" aria-label="已人工核对" title="已人工核对"><img src="./vendor/icons/check2.svg" alt=""></span>' : ''}<span class="page-magnifier" aria-hidden="true"><img src="./vendor/icons/search.svg" alt=""></span></button><button class="invoice-page-delete" type="button" data-unit-delete="${unit.id}" aria-label="删除${escapeHtml(record.source)}第${unit.page}页" ${disabled}><img src="./vendor/icons/x-lg.svg" alt=""></button></div>`).join('');
       return `<div class="invoice-entry" role="listitem"><div class="invoice-sequence"><span class="position-marker" aria-label="第${position}条票据">${position}</span><span class="recognition-dot ${record.status === 'review' ? 'is-red' : 'is-green'}" role="img" aria-label="${status}" title="${status}"></span><button type="button" class="item-select" data-select-record="${record.id}" aria-label="选择第${position}条票据" aria-pressed="${selectedRecords.has(record.id)}" ${disabled}><img src="./vendor/icons/check2.svg" alt=""></button></div><article class="invoice-item ${selectedRecords.has(record.id) ? 'is-selected' : ''}" data-record-id="${record.id}" data-unit-id="${first?.id || ''}">
@@ -1529,8 +1538,8 @@ function render() {
   const included = countedRecords();
   const total = totalAmount(included);
   const locked = isLocked();
-  const review = state.records.filter(record => record.status === 'review').length;
-  const attachments = state.records.filter(record => record.status === 'attachment').length;
+  const review = state.records.filter(record => matchesReviewFilter(record, 'review')).length;
+  const attachments = state.records.filter(isFinanceAttachment).length;
   el('totalAmount').textContent = money.format(total);
   el('invoiceCount').textContent = included.length;
   el('reviewCount').textContent = review;
@@ -2670,6 +2679,7 @@ function readReviewValues(prefix) {
 function commitRecordChanges(record, values) {
   if (isLocked()) return { error: '正在处理批次，请稍后保存' };
   if (!record) return { error: '未找到当前票据' };
+  if (values.included && values.category === '附件') return { error: '附件不能计入报销，请先调整票据类别', field: 'Category' };
   if (values.included && !hasExportablePage(record)) return { error: '此文件没有可导出票面，请重试读取或移除', field: 'Included' };
   const amount = String(values.amount).trim();
   if ((values.included || amount !== '') && (!/^-?\d+(?:\.\d{1,2})?$/.test(amount) || !Number.isSafeInteger(Math.round(Number(amount) * 100)))) return { error: '请输入有效金额，最多保留两位小数', field: 'Amount' };
@@ -3175,10 +3185,17 @@ async function exportFinanceOriginal() {
 
 async function exportFinanceCsv() {
   if(isLocked()||financeDirty) {el('financeMessage').textContent='请先保存或重置修改';return;}
-  const rows=[['序号','票种','开票日期','票号','购买方','购买方税号','销售方','价税合计','不含税金额','税率/征收率','票面税额','专票候选税额','财务确认抵扣额','审查状态','查验结果','备注','来源文件','查验来源','查验时间','查验说明','返回发票状态']];
-  state.records.forEach((r,i)=>{const f=r.finance||{},a=financeAssessment(r,hasExportablePage(r)),v=verificationResult(r),attachment=isFinanceAttachment(r);rows.push([i+1,attachment?'辅助凭证':invoiceTypeLabels[f.type]||'待核对',r.date,r.number,r.buyer,r.buyerTaxId,r.seller,attachment?'':r.amount??'',attachment?'':f.net??'',attachment?'':f.rates?.length?f.rates.join('% / ')+'%':f.exempt?'免税':'',attachment?'':f.tax??'',a.candidate??'',a.confirmed,a.label,verificationLabel(r),r.financeReview?.key===financeKey(r)?r.financeReview.note:'',r.source,v?.source==='lemon'?'柠檬云 API':v?'人工登记':'',v?.checkedAt||'',v?.receipt?.message||'',({'01':'正常','02':'作废','03':'红冲'})[v?.receipt?.invoiceStatus]||'']);});
+  const header=['批次序号','开票日期','报销金额（元）','合并 PDF 页码','票种','票号','购买方','购买方税号','销售方','价税合计','不含税金额','税率/征收率','票面税额','专票候选税额','财务确认抵扣额','审查状态','查验结果','备注','来源文件','查验来源','查验时间','查验说明','返回发票状态'];
+  const {entries}=buildExportIndex();
+  const financeEntries=entries.map(({record:r,index,attachment,amount,pdfPages})=>{
+    const f=r.finance||{},a=financeAssessment(r,hasExportablePage(r)),v=verificationResult(r);
+    return {attachment,row:[index+1,r.date,amount,pdfPages,attachment?'辅助凭证':invoiceTypeLabels[f.type]||'待核对',r.number,r.buyer,r.buyerTaxId,r.seller,attachment?'':r.amount??'',attachment?'':f.net??'',attachment?'':f.rates?.length?f.rates.join('% / ')+'%':f.exempt?'免税':'',attachment?'':f.tax??'',a.candidate??'',attachment?'':a.confirmed,a.label,verificationLabel(r),r.financeReview?.key===financeKey(r)?r.financeReview.note:'',r.source,v?.source==='lemon'?'柠檬云 API':v?'人工登记':'',v?.checkedAt||'',v?.receipt?.message||'',({'01':'正常','02':'作废','03':'红冲'})[v?.receipt?.invoiceStatus]||'']};
+  });
   const totals=financialTotals(state.records,hasExportablePage);
-  rows.push(['','','','','','','合计','','','','', (totals.candidate/100).toFixed(2),(totals.confirmed/100).toFixed(2),'','','','']);
+  const totalRow=header.map(()=> '');
+  totalRow[1]='报销合计';totalRow[2]=detailTotal(entries);
+  totalRow[13]=(totals.candidate/100).toFixed(2);totalRow[14]=(totals.confirmed/100).toFixed(2);
+  const rows=groupedExportRows(header,financeEntries,totalRow);
   state.exporting=true;state.exportKind='finance';render();el('financeExportButton').disabled=true;
   try {const saved=await downloadBlob(new Blob(['\ufeff'+rows.map(row=>row.map(csvCell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}),`财务审查-${dateStamp()}.csv`);if(saved!==false)el('financeMessage').textContent='整批财务审查明细已导出';}
   catch {el('financeMessage').textContent='导出失败，请重试';}
@@ -3242,14 +3259,15 @@ function buyerIsReviewed(record) {
 }
 
 function buyerReviewLabel(record) {
-  if (record.status === 'attachment' || !record.included) return '不计金额 · 抬头供参考';
+  if (isFinanceAttachment(record) || !record.included) return '不计金额 · 抬头供参考';
   if (!record.buyer) return '购买方未识别 · 需单独核对';
   return buyerIsReviewed(record) ? '购买方已单独核对' : '购买方已识别 · 待单独核对';
 }
 
 function buyerCheckResult(record, expectedName = '', expectedTaxId = '') {
   const name = normalizeBuyer(record.buyer), taxId = normalizeBuyer(record.buyerTaxId);
-  if (!record.included || record.status === 'attachment') return { kind: 'attachment', label: record.status === 'attachment' ? '附件 · 不计金额' : '未计入金额 · 请核对原票' };
+  if (isFinanceAttachment(record)) return { kind: 'attachment', label: '附件 · 不计金额' };
+  if (!record.included) return { kind: 'attachment', label: '未计入金额 · 请核对原票' };
   if (!name) return { kind: 'missing', label: '未识别 · 需单独核对' };
   if ((expectedName && name !== normalizeBuyer(expectedName)) || (expectedTaxId && taxId && taxId !== normalizeBuyer(expectedTaxId))) return { kind: 'mismatch', label: '与预期抬头不一致' };
   if (expectedTaxId && !taxId) return { kind: 'missing', label: '购买方税号未识别' };
@@ -3325,21 +3343,72 @@ function renderBuyerCheck() {
   }).join('');
 }
 
-function buildDetailSnapshot() {
-  const included = countedRecords();
-  const includedIds = new Set(included.map(record => record.id));
+function buildPdfExportPlan(recordIds = null) {
+  const units = state.units.filter(unit => !recordIds || recordIds.has(unit.recordId)).map(unit => ({ ...unit }));
+  const sources = new Map(state.files.map(file => [file.id, file.pdfBytes]));
+  const valid = units.every(unit => sources.get(unit.fileId) && Number.isInteger(unit.page) && unit.page >= 1);
+  return { units, sources, valid };
+}
+
+function formatMergedPdfPages(pages) {
+  if (!pages?.length) return '';
+  const ranges = [];
+  let first = pages[0], last = first;
+  for (const page of pages.slice(1)) {
+    if (page === last + 1) { last = page; continue; }
+    ranges.push(first === last ? first : first + '–' + last);
+    first = last = page;
+  }
+  ranges.push(first === last ? first : first + '–' + last);
+  return '第 ' + ranges.join('、') + ' 页';
+}
+
+function buildExportIndex() {
+  const {units,valid} = buildPdfExportPlan();
+  const pagesByRecord = new Map();
+  if (valid) units.forEach((unit,index) => {
+    if (!pagesByRecord.has(unit.recordId)) pagesByRecord.set(unit.recordId, []);
+    pagesByRecord.get(unit.recordId).push(index + 1);
+  });
+  const includedIds = new Set(countedRecords().map(record => record.id));
   return {
-    header: ['序号','开票日期','票据类别','销售方','发票号码或凭证号','金额（元）','是否计入合计','来源文件','识别状态','购买方（发票抬头）','购买方税号','购买方核对状态'],
-    entries: state.records.map((record, index) => ({
-      row: [index + 1, record.date || '', record.category, record.seller || '', record.number || '', Number.isFinite(record.amount) ? record.amount.toFixed(2) : '', includedIds.has(record.id) ? '是' : '否', record.source, record.status === 'ready' ? record.confirmed ? '已人工核对' : '已识别' : record.status === 'attachment' ? '附件' : '待核对', record.buyer || '', record.buyerTaxId || '', buyerReviewLabel(record)],
-      countedAmount: includedIds.has(record.id) ? record.amount : 0
-    }))
+    validPdf: valid && units.length > 0,
+    entries: state.records.map((record,index) => {
+      const included = includedIds.has(record.id);
+      return {record,index,included,attachment:isFinanceAttachment(record),amount:included?record.amount.toFixed(2):'',countedAmount:included?record.amount:0,pdfPages:formatMergedPdfPages(pagesByRecord.get(record.id))};
+    })
   };
+}
+
+function buildDetailSnapshot() {
+  const {entries,validPdf} = buildExportIndex();
+  return {validPdf,header:detailColumns.map(([,label])=>label),entries:entries.map(({record,index,included,attachment,amount,pdfPages,countedAmount})=>({
+    attachment,countedAmount,
+    row:[index+1, record.date||'', amount, pdfPages, record.category, record.seller||'', record.number||'', included?'是':'否', Number.isFinite(record.amount)?record.amount.toFixed(2):'', record.source, attachment?'附件':record.status==='ready'?record.confirmed?'已人工核对':'已识别':'待核对', record.buyer||'', record.buyerTaxId||'', attachment?'附件 · 不计金额':buyerReviewLabel(record)]
+  }))};
+}
+
+function groupedExportRows(header, entries, totalRow) {
+  const invoices = entries.filter(entry => !entry.attachment);
+  const attachments = entries.filter(entry => entry.attachment);
+  const rows = [header, ...invoices.map(entry => entry.row)];
+  if (attachments.length) {
+    rows.push(header.map((_,i) => i === 0 ? '附件（不计报销）' : ''), ...attachments.map(entry => entry.row));
+  }
+  rows.push(totalRow);
+  return rows;
+}
+
+function detailTotal(entries) {
+  return totalAmount(entries.map(entry => ({ amount: entry.countedAmount }))).toFixed(2);
 }
 
 function detailRows(snapshot, selection = null) {
   const entries = snapshot.entries.filter((_, index) => !selection || selection.has(index));
-  return [snapshot.header, ...entries.map(entry => entry.row), ['', '', '', '', '合计', totalAmount(entries.map(entry => ({ amount: entry.countedAmount }))).toFixed(2), '', '', '', '', '', '']];
+  const totalRow = snapshot.header.map(() => '');
+  totalRow[detailAmountIndex - 1] = '报销合计';
+  totalRow[detailAmountIndex] = detailTotal(entries);
+  return groupedExportRows(snapshot.header, entries, totalRow);
 }
 
 function openDetails() {
@@ -3353,10 +3422,20 @@ function openDetails() {
 
 function refreshDetails() {
   detailSnapshot = buildDetailSnapshot();
-  const rows = detailRows(detailSnapshot);
-  el('detailsSummary').textContent = `${detailSnapshot.entries.length} 条票据 · 计入合计 ¥${money.format(Number(rows.at(-1)[5]))}`;
-  el('detailsTableBody').innerHTML = detailSnapshot.entries.map((entry, index) => `<tr><td class="detail-check"><label><input type="checkbox" data-detail-index="${index}" aria-label="选择第${index + 1}条明细" ${detailSelection.has(index) ? 'checked' : ''}></label></td>${entry.row.map((value, column) => `<td${column === 5 ? ' class="detail-amount"' : ''}>${escapeHtml(value)}</td>`).join('')}</tr>`).join('');
-  el('detailsTotal').textContent = rows.at(-1)[5];
+  const {entries,validPdf} = detailSnapshot;
+  const attachmentCount = entries.filter(entry => entry.attachment).length;
+  const total = detailTotal(entries);
+  el('detailsSummary').textContent = (entries.length - attachmentCount) + ' 条票据 · ' + attachmentCount + ' 条附件 · 报销合计 ¥' + money.format(Number(total));
+  el('detailsHint').textContent = validPdf ? '页码对应按当前顺序导出的整批 PDF。复制选中明细不会重新编号。' : '当前没有可核对的整批 PDF 页码。可先检查原始文件。';
+  const renderGroup = (isAttachment, heading) => {
+    const rows = entries.map((entry,index) => ({entry,index})).filter(({entry}) => entry.attachment === isAttachment);
+    if (!rows.length) return '';
+    const groupHeader = '<tr class="detail-group"><th scope="rowgroup" colspan="' + (detailColumns.length + 1) + '">' + heading + ' <span>' + rows.length + ' 条</span></th></tr>';
+    return groupHeader + rows.map(({entry,index}) => '<tr><td class="detail-check"><label><input type="checkbox" data-detail-index="' + index + '" aria-label="选择批次第 ' + (index + 1) + ' 条明细" ' + (detailSelection.has(index) ? 'checked' : '') + '></label></td>' + entry.row.map((value,column) => '<td class="detail-' + detailColumns[column][0] + '">' + escapeHtml(value === '' ? '—' : value) + '</td>').join('') + '</tr>').join('');
+  };
+  el('detailsTableBody').innerHTML = renderGroup(false,'票据明细');
+  el('detailsAttachments').innerHTML = renderGroup(true,'附件 · 不计报销');
+  el('detailsTotal').textContent = total;
   el('detailsCopyStatus').textContent = '';
   updateDetailSelection();
 }
@@ -3367,11 +3446,12 @@ function updateDetailSelection() {
   el('detailsSelectAll').indeterminate = count > 0 && count < size;
   el('detailsCopySelectedButton').disabled = !count;
   el('detailsCopySelectedButton').textContent = count ? `复制选中（${count}）` : '复制选中';
-  el('detailsCopyStatus').textContent = count ? `已选 ${count} 条 · 计入合计 ¥${detailRows(detailSnapshot, detailSelection).at(-1)[5]}` : '';
+  el('detailsCopyStatus').textContent = count ? '已选 ' + count + ' 条 · 报销合计 ¥' + detailTotal(detailSnapshot.entries.filter((_, index) => detailSelection.has(index))) : '';
 }
 
 async function copyDetails(selectedOnly) {
   if (!detailSnapshot || (selectedOnly && !detailSelection.size)) return;
+  const count = selectedOnly ? detailSelection.size : detailSnapshot.entries.length;
   const rows = detailRows(detailSnapshot, selectedOnly ? detailSelection : null);
   // TSV can be pasted into a spreadsheet; embedded tabs/newlines stay within one cell.
   const text = rows.map(row => row.map(value => String(value ?? '').replace(/[\t\r\n]+/g, ' ')).join('\t')).join('\r\n');
@@ -3388,7 +3468,7 @@ async function copyDetails(selectedOnly) {
       try { field.select(); if (!document.execCommand('copy')) throw new Error('Copy failed'); }
       finally { field.remove(); }
     }
-    el('detailsCopyStatus').textContent = `已复制 ${rows.length - 2} 条明细，可粘贴到 Excel 或文档`;
+    el('detailsCopyStatus').textContent = '已复制 ' + count + ' 条明细，可粘贴到 Excel 或文档';
   } catch {
     el('detailsCopyStatus').textContent = '复制未成功，可直接选中表格文字复制，或下载 CSV';
   }
@@ -3417,11 +3497,12 @@ async function mergePdfs(selectedOnly = false) {
   const records = selectedOnly ? state.records.filter(record => selectedRecords.has(record.id)) : state.records;
   const recordIds = new Set(records.map(record => record.id));
   // Filter the export order, never the order in which cards were selected.
-  const units = selectedOnly ? state.units.filter(unit => recordIds.has(unit.recordId)) : state.units;
-  if (!units.length) return;
-  if (selectedOnly && records.some(record => !units.some(unit => unit.recordId === record.id))) return toast('选中票据中有项目没有可导出票面，请重试读取或取消选择');
-  const snapshot = { units: units.map(unit => ({ ...unit })), sources: new Map(state.files.map(file => [file.id, file.pdfBytes])), included: countedRecords(records).map(record => ({ ...record })), recordCount: records.length };
-  if (snapshot.units.some(unit => !snapshot.sources.get(unit.fileId) || unit.page < 1)) return toast('有页面无法导出，请重试读取或移除异常文件');
+  const plan = buildPdfExportPlan(selectedOnly ? recordIds : null);
+  if (!plan.units.length) return;
+  const coveredIds = new Set(plan.units.map(unit => unit.recordId));
+  if (selectedOnly && records.some(record => !coveredIds.has(record.id))) return toast('选中票据中有项目没有可导出票面，请重试读取或取消选择');
+  if (!plan.valid) return toast('有页面无法导出，请重试读取或移除异常文件');
+  const snapshot = { ...plan, included: countedRecords(records).map(record => ({ ...record })), recordCount: records.length };
   state.exporting = true;
   state.exportKind = 'pdf';
   render();

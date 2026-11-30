@@ -66,8 +66,9 @@ test('buyer confirmation stays separate from amount review, persists in drafts a
   app.context.confirmBuyerRecord(record.id);
   assert.equal(app.context.buyerIsReviewed(record), true);
   assert.match(app.node('buyerCheckNotice').textContent, /均已单独核对/);
-  assert.match(app.context.buildDetailSnapshot().entries[0].row[11], /已单独核对/);
-  assert.match(app.run('buyerCheckState.csvSnapshot.entries[0].row[11]'), /已单独核对/);
+  for (const detail of [app.context.buildDetailSnapshot(), app.run('buyerCheckState.csvSnapshot')]) {
+    assert.match(detail.entries[0].row[detail.header.indexOf('购买方核对状态')], /已单独核对/);
+  }
   assert.equal(app.context.captureDraft().records[0].buyerReviewedKey, record.buyerReviewedKey);
   app.context.commitRecordChanges(record, { ...validValues(record.number, '12.00'), buyer: record.buyer, buyerTaxId: record.buyerTaxId });
   assert.equal(app.context.buyerIsReviewed(record), true);
@@ -92,9 +93,9 @@ test('multi-page buyer recovery, manual correction, draft and detail exports kee
   assert.equal(record.buyerSource, '人工修改');
   assert.equal(app.context.captureDraft().records[0].buyerTaxId, buyerId);
   const detail = app.context.buildDetailSnapshot();
-  assert.equal(detail.entries[0].row[9], '手工购买方');
-  assert.equal(detail.entries[0].row[10], buyerId);
-  assert.equal(app.context.detailRows(detail).at(-1)[5], '10.00');
+  assert.equal(detail.entries[0].row[detail.header.indexOf('购买方（发票抬头）')], '手工购买方');
+  assert.equal(detail.entries[0].row[detail.header.indexOf('购买方税号')], buyerId);
+  assert.equal(app.context.detailRows(detail).at(-1)[detail.header.indexOf('报销金额（元）')], '10.00');
   const pages = app.context.mergeMultiPageRecords(app.context.parsePages([
     invoice('销售方 名称：测试供应商有限公司') + '\n共2页 第1页',
     invoice(`购买方 名称：续页购买方\n税号：${buyerId}\n销售方 名称：测试供应商有限公司`) + '\n共2页 第2页'
