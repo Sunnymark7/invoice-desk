@@ -70,7 +70,7 @@ Windows 桌面版支持 **柠檬云 API 查验**。新版财务审查在顶部�
 
 ## Windows 下载与更新
 
-从 [Windows v0.4.3](https://github.com/Sunnymark7/invoice-desk/releases/tag/v0.4.3) 下载 `invoice-desk_0.4.3_x64-setup.exe` 并手动安装。网页版右上角也有下载入口。此版本通过手动安装分发，应用内更新仍使用已有的签名渠道。
+首次安装可在网页版右上角或 [Windows v0.4.3](https://github.com/Sunnymark7/invoice-desk/releases/tag/v0.4.3) 下载安装包。已安装支持自动更新的版本时，启动后会检查已签名的新版。
 
 - 每次启动桌面版都会检查更新；没有更新时右上角只显示版本号，有更新则弹窗提示。正在核对票据时，提示会等核对窗口关闭后再出现。
 - 安装器使用 Ysneuro Logo，软件图标保持原样。首次安装优先选择可用的本机 D 盘：`D:\Ysneuro\InvoiceDesk`；没有可用 D 盘时使用当前用户的默认目录。升级保留原安装路径，也可手动选择。
