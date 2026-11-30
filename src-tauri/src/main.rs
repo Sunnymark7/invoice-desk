@@ -44,7 +44,7 @@ async fn save_export(app: tauri::AppHandle, name: String, data_base64: String) -
         .and_then(|value| value.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    if !matches!(extension.as_str(), "pdf" | "csv" | "ofd") {
+    if !matches!(extension.as_str(), "pdf" | "xlsx" | "ofd") {
         return Err("不支持的导出格式".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
@@ -54,7 +54,7 @@ async fn save_export(app: tauri::AppHandle, name: String, data_base64: String) -
         let selected = app.dialog().file()
             .set_title("保存导出文件")
             .set_file_name(&name)
-            .add_filter(match extension.as_str() { "pdf" => "PDF 文档", "ofd" => "OFD 原文件", _ => "CSV 明细" }, &[&extension])
+            .add_filter(match extension.as_str() { "pdf" => "PDF 文档", "ofd" => "OFD 原文件", _ => "Excel 工作簿" }, &[&extension])
             .blocking_save_file();
         let Some(selected) = selected else { return Ok(None); };
         let mut target = selected.into_path().map_err(|error| error.to_string())?;

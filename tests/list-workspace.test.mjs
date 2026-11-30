@@ -17,7 +17,7 @@ test('moving a list row moves every page of the same invoice and changes export 
   assert.equal(app.run('totalAmount(countedRecords())'), 20);
 });
 
-test('filtering the unified list does not change CSV or page export order', async t => {
+test('filtering the unified list does not change workbook or page export order', async t => {
   const app = loadApp(); t.after(app.cleanup);
   await importSynthetic(app, 'a', '11111111111111111111', '10.00');
   await importSynthetic(app, 'b', '22222222222222222222', '20.00');
@@ -25,10 +25,10 @@ test('filtering the unified list does not change CSV or page export order', asyn
   app.node('reviewSearch').value = 'not-present';
   app.context.renderInvoiceTable();
   assert.match(app.node('invoiceBody').innerHTML, /没有匹配/);
-  await app.context.exportCsv();
-  const csv = await app.context.download.blob.text();
-  assert.ok(csv.indexOf('22222222222222222222') < csv.indexOf('11111111111111111111'));
-  assert.match(csv, /30\.00/);
+  await app.context.exportDetailsWorkbook();
+  const workbook = await app.context.download.blob.text();
+  assert.ok(workbook.indexOf('22222222222222222222') < workbook.indexOf('11111111111111111111'));
+  assert.match(workbook, /<v>30\.00<\/v>/);
   assert.equal(app.run('state.units.length'), 2);
 });
 
@@ -44,7 +44,7 @@ test('successful draft saves stay quiet while storage failures remain visible', 
   assert.match(app.node('storageWarning').textContent, /保存失败/);
 });
 
-test('moving down to a numbered position keeps all pages, totals and CSV order consistent', async t => {
+test('moving down to a numbered position keeps all pages, totals and workbook order consistent', async t => {
   const app = loadApp(); t.after(app.cleanup);
   const first = await importSynthetic(app, 'a', '11111111111111111111', '10.00');
   await importSynthetic(app, 'b', '22222222222222222222', '20.00');
@@ -55,9 +55,9 @@ test('moving down to a numbered position keeps all pages, totals and CSV order c
   assert.equal(app.run('state.units.map(unit=>unit.fileId).join()'), 'b,c,a,a');
   assert.equal(app.run('totalAmount(countedRecords())'), 60);
   assert.equal(app.context.captureDraft().layoutMode, 'grid');
-  await app.context.exportCsv();
-  const csv = await app.context.download.blob.text();
-  assert.ok(csv.indexOf('33333333333333333333') < csv.indexOf('11111111111111111111'));
+  await app.context.exportDetailsWorkbook();
+  const workbook = await app.context.download.blob.text();
+  assert.ok(workbook.indexOf('33333333333333333333') < workbook.indexOf('11111111111111111111'));
   assert.equal(app.context.moveRecordToPosition(first.id, 0), false);
   assert.equal(app.context.moveRecordToPosition(first.id, 1.5), false);
   assert.equal(app.run('state.units.length'), 4);

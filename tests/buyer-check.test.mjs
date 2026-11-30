@@ -62,11 +62,11 @@ test('buyer confirmation stays separate from amount review, persists in drafts a
   assert.equal(record.confirmed, true);
   assert.equal(app.context.buyerIsReviewed(record), false);
   app.node('buyerCheckDialog').showModal = function () { this.open = true; };
-  app.context.openBuyerCheck('csv');
+  app.context.openBuyerCheck('xlsx');
   app.context.confirmBuyerRecord(record.id);
   assert.equal(app.context.buyerIsReviewed(record), true);
   assert.match(app.node('buyerCheckNotice').textContent, /均已单独核对/);
-  for (const detail of [app.context.buildDetailSnapshot(), app.run('buyerCheckState.csvSnapshot')]) {
+  for (const detail of [app.context.buildDetailSnapshot(), app.run('buyerCheckState.workbookSnapshot')]) {
     assert.match(detail.entries[0].row[detail.header.indexOf('购买方核对状态')], /已单独核对/);
   }
   assert.equal(app.context.captureDraft().records[0].buyerReviewedKey, record.buyerReviewedKey);

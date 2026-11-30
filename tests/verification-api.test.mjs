@@ -34,7 +34,7 @@ test('attachments have a dedicated filter and do not accumulate invoice missing-
  app.node('financeFilter').value='unverified';assert.equal(app.context.financeVisibleRecords().length,1);
  app.node('financeFilter').value='attachments';assert.equal(app.context.financeVisibleRecords()[0].id,'attachment');
  app.run("financeRecordId='attachment'");app.context.loadFinanceForm();assert.equal(app.node('financeVerificationSection').hidden,true);assert.equal(app.node('financeSaveButton').hidden,true);
- await app.context.exportFinanceCsv();assert.match(await app.context.download.blob.text(),/辅助凭证/);assert.match(app.node('financeMessage').textContent,/已导出/);
+ await app.context.exportFinanceWorkbook();assert.match(await app.context.download.blob.text(),/辅助凭证/);assert.match(app.node('financeMessage').textContent,/已导出/);
 });
 test('batch calls once per invoice, skips attachments/manual/cached items, and persists API evidence in the draft',async t=>{
  const app=loadApp();t.after(app.cleanup);const r=await importSynthetic(app,'a','12345678901234567890','113.00');r.finance={type:'special',net:100,tax:13};

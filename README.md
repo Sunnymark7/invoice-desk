@@ -2,7 +2,7 @@
   <img src="dist/assets/yuansi-brand.png" width="420" alt="Ysneuro 元思科技">
   <h1>票据台 · Ysneuro</h1>
   <p>把零散票据整理成一份可核对、可追溯的报销材料。</p>
-  <p><a href="https://sunnymark7.github.io/invoice-desk/">打开网页版</a> · <a href="https://github.com/Sunnymark7/invoice-desk/releases/latest">下载 Windows 版</a> · <a href="docs/known-issues.md">已知问题</a></p>
+  <p><a href="https://sunnymark7.github.io/invoice-desk/">打开网页版</a> · <a href="https://github.com/Sunnymark7/invoice-desk/releases/tag/v0.4.2">下载 Windows 版</a> · <a href="docs/known-issues.md">已知问题</a></p>
 </div>
 
 票据在本机解析，支持 **PDF、OFD、JPG、PNG、WebP**。浏览器打开即可使用，也提供 Windows 桌面版。当前发布者标识为 **Ysneuro**。
@@ -18,7 +18,7 @@
 1. **导入或继续添加**：选择文件、拖入窗口，或按 `Ctrl+V` 粘贴图片。追加文件不会清掉已有批次。
 2. **核对信息**：点击票面，检查金额、日期、类别、购买方和销售方；信息不全的项目保留待核对。
 3. **排好顺序**：默认按导入顺序。可主动选择日期、金额、销售方排序，或拖动调整、自动配对相关凭证。
-4. **导出材料**：整批合并，或只合并选中票据；明细支持查看、按需复制和 CSV 导出。
+4. **导出材料**：整批合并，或只合并选中票据；明细支持查看、按需复制和 Excel 导出。
 
 ## 看原件，改数据
 
@@ -37,11 +37,11 @@
 | 合并选中 | 仅导出选中票据，按当前排列顺序合并 |
 | 替换整票 | 替换一张发票的全部保留页；保留位置，可撤销 |
 | 票面叉号 | 只删除该页；可撤销 |
-| 查看 / 导出明细 | 查看、选列复制或导出 CSV |
+| 查看 / 导出明细 | 查看、选列复制或导出 Excel |
 | 清空本批 | 清除本机批次和草稿，无法撤销；磁盘原文件不变 |
 
 合并文件名：`导出时间-张数-总金额-合并发票.pdf`。附件不计入金额，多页同票不重复累计。
-报销明细及财务 CSV 将开票日期和报销金额并排，附件另列。页码以**当前顺序导出的整批 PDF**为准，和源文件页码及“合并选中”的页码不同；调整顺序或增删票面后，请重新导出配套明细与 PDF。
+报销与财务明细导出为 Excel 工作簿，包含汇总表、明细表和附件。开票日期和实际报销金额并排，日期以「2026年09月02日」显示并支持排序，未识别日期留空。页码以**当前顺序导出的整批 PDF**为准，调整顺序或增删票面后，请重新导出配套明细与 PDF。
 
 ## 独立财务审查
 
@@ -70,7 +70,7 @@ Windows 桌面版支持 **柠檬云 API 查验**。新版财务审查在顶部�
 
 ## Windows 下载与更新
 
-从 [最新 Release](https://github.com/Sunnymark7/invoice-desk/releases/latest) 下载 `invoice-desk_版本号_x64-setup.exe` 并安装。网页版右上角也有下载入口。
+从 [Windows v0.4.2](https://github.com/Sunnymark7/invoice-desk/releases/tag/v0.4.2) 下载 `invoice-desk_0.4.2_x64-setup.exe` 并手动安装。网页版右上角也有下载入口。此版本通过手动安装分发，应用内更新仍使用已有的签名渠道。
 
 - 每次启动桌面版都会检查更新；没有更新时右上角只显示版本号，有更新则弹窗提示。正在核对票据时，提示会等核对窗口关闭后再出现。
 - 安装器使用 Ysneuro Logo，软件图标保持原样。首次安装优先选择可用的本机 D 盘：`D:\Ysneuro\InvoiceDesk`；没有可用 D 盘时使用当前用户的默认目录。升级保留原安装路径，也可手动选择。

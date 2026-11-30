@@ -1210,6 +1210,7 @@ body.has-files #resultsPanel::after{position:absolute;right:28px;bottom:24px;wid
 .details-table tbody tr:hover{background:#f1f8f5}
 .details-table tbody .detail-company,.details-table tbody .detail-source{min-width:140px;max-width:240px;white-space:normal;overflow-wrap:anywhere}
 .details-table .detail-position,.details-table .detail-date,.details-table .detail-pdf-pages{font-variant-numeric:tabular-nums}
+.details-table .detail-date{min-width:9em}
 .details-table .detail-position{text-align:center}
 .details-table tbody .detail-pdf-pages{color:#285a51;white-space:normal;max-width:230px;min-width:110px}
 .details-table .detail-group th{padding:8px 14px;background:#eef6f3;color:#274d45}

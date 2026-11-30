@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { loadApp, importSynthetic } from './app-harness.mjs';
 
-test('detail preview and CSV share order, retained invoices and the billable total', async t => {
+test('preview and workbooks share order, retained invoices and the billable total', async t => {
   const app = loadApp(); t.after(app.cleanup);
   await importSynthetic(app, 'a', '11111111111111111111', '21.16');
   await importSynthetic(app, 'b', '22222222222222222222', '144.29');
@@ -24,10 +24,10 @@ test('detail preview and CSV share order, retained invoices and the billable tot
   assert.equal(snapshot.entries.length, 3);
   const firstFour = row => Array.from(row.slice(0, 4));
   assert.deepEqual(firstFour(rows[0]), ['批次序号', '开票日期', '报销金额（元）', '合并 PDF 页码']);
-  assert.deepEqual(firstFour(rows[1]), [2, '2026-01-01', '144.29', '第 2 页']);
-  assert.deepEqual(firstFour(rows[2]), [3, '2026-01-01', '21.16', '第 3–4 页']);
+  assert.deepEqual(firstFour(rows[1]), [2, '2026年01月01日', '144.29', '第 2 页']);
+  assert.deepEqual(firstFour(rows[2]), [3, '2026年01月01日', '21.16', '第 3–4 页']);
   assert.equal(rows[3][0], '附件（不计报销）');
-  assert.deepEqual(firstFour(rows[4]), [1, '2026-01-01', '', '第 1 页']);
+  assert.deepEqual(firstFour(rows[4]), [1, '2026年01月01日', '', '第 1 页']);
   assert.equal(rows[4][snapshot.header.indexOf('是否计入合计')], '否');
   assert.equal(rows[4][snapshot.header.indexOf('票面金额（元）')], '50.00');
   assert.equal(rows.at(-1)[2], '165.45');
@@ -46,11 +46,12 @@ test('detail preview and CSV share order, retained invoices and the billable tot
   assert.match(copied, /第 1 页/);
   assert.doesNotMatch(copied, /144\.29/);
   assert.match(app.node('detailsCopyStatus').textContent, /已复制 1/);
-  await app.context.exportFinanceCsv();
-  const financeRows = (await app.context.download.blob.text()).split('\r\n');
-  for (const [i, row] of rows.slice(0, -1).entries()) {
-    assert.equal(financeRows[i].split(',').slice(0, 4).join(','), row.slice(0, 4).join(','));
-  }
+  await app.context.exportFinanceWorkbook();
+  const finance = await app.context.download.blob.text();
+  assert.match(app.context.download.name, /\.xlsx$/);
+  assert.match(finance, /<c r="B4" s="2"><v>46023<\/v><\/c>/);
+  assert.match(finance, /第 3–4 页/);
+  assert.match(finance, /附件清单（不计报销）/);
   await app.context.mergePdfs();
   assert.match(app.context.download.name, /2张-165\.45元-合并发票\.pdf/);
   app.context.mergedBytes = await app.context.download.blob.arrayBuffer();
@@ -65,8 +66,12 @@ test('detail preview and CSV share order, retained invoices and the billable tot
   assert.equal(incomplete.validPdf, false);
   assert.ok(incomplete.entries.every(entry => entry.row[3] === ''));
   app.run('state.records[0].amount=999');
-  await app.context.exportCsv(snapshot);
-  assert.equal(await app.context.download.blob.text(), rows.map(row => row.map(app.context.csvCell).join(',')).join('\r\n'));
+  await app.context.exportDetailsWorkbook(snapshot);
+  const workbook = await app.context.download.blob.text();
+  assert.match(workbook, /^PK/);
+  assert.match(workbook, /<f>SUM\(C4:C5\)<\/f><v>165\.45<\/v>/);
+  assert.match(workbook, /<c r="G4" s="0" t="inlineStr"><is><t xml:space="preserve">22222222222222222222<\/t>/);
+  assert.doesNotMatch(workbook, /<v>999/);
 });
 
 test('selected copying preserves invoice numbers, escapes line breaks and does not change the batch', async t => {
@@ -81,11 +86,21 @@ test('selected copying preserves invoice numbers, escapes line breaks and does n
   assert.equal(rows.length, 3);
   assert.equal(rows[1].split('\t').length, rows[0].split('\t').length);
   assert.match(rows[1], /01111111111111111111/);
+  assert.match(rows[1], /2026年01月01日/);
   assert.doesNotMatch(copied, /22222222222222222222/);
   assert.match(rows[2], /21\.16/);
   assert.match(app.node('detailsCopyStatus').textContent, /已复制 1/);
   assert.equal(app.run('state.records.length'), 2);
   assert.equal(app.run('totalAmount(countedRecords())'), 165.45);
+});
+
+test('issue dates preserve calendar values and leave missing or invalid dates blank in exports', async t => {
+  const app = loadApp(); t.after(app.cleanup);
+  await importSynthetic(app, 'a', '11111111111111111111');
+  for (const [date, formatted] of [['2024-02-29', '2024年02月29日'], ['2026-09-03', '2026年09月03日'], ['2026-02-29', ''], ['', '']]) {
+    app.run('state.records[0].date = ' + JSON.stringify(date));
+    assert.equal(app.context.buildDetailSnapshot().entries[0].row[1], formatted);
+  }
 });
 
 test('a blocked clipboard falls back inside the modal and reports an actual failure', async t => {

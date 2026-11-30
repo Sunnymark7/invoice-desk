@@ -50,9 +50,9 @@ test('Ctrl toggles selection, Shift selects a range, and group moves preserve pa
   assert.equal(app.run('state.records.map(record=>record.fileId).join()'), 'b,d,a,c');
   assert.equal(app.run('state.units.map(unit=>unit.fileId).join()'), 'b,d,a,a,c');
   assert.equal(app.run('totalAmount(countedRecords())'), 40);
-  await app.context.exportCsv();
-  const csv = await app.context.download.blob.text();
-  assert.ok(csv.indexOf('44444444444444444444') < csv.indexOf('11111111111111111111'));
+  await app.context.exportDetailsWorkbook();
+  const workbook = await app.context.download.blob.text();
+  assert.ok(workbook.indexOf('44444444444444444444') < workbook.indexOf('11111111111111111111'));
   app.context.selectInvoice(ids[1]);
   app.context.selectInvoice(ids[0], { shiftKey: true });
   assert.equal(app.run('selectedRecords.size'),3);

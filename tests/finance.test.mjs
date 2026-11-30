@@ -89,8 +89,8 @@ test('financial saving requires review acknowledgments and exports one row per i
   app.context.saveFinance();assert.match(app.node('financeMessage').textContent,/纳税人资格/);
   app.node('financeDeductionChecked').checked=true;app.context.saveFinance();assert.equal(financeAssessment(r).confirmed,13);
   assert.equal(app.context.captureDraft().records[0].financeReview.amount,13);
-  await app.context.exportFinanceCsv();const csv=await app.context.download.blob.text();
-  assert.match(csv,/增值税专用发票/);assert.match(csv,/财务确认抵扣/);assert.match(csv,/13\.00/);
+  await app.context.exportFinanceWorkbook();const workbook=await app.context.download.blob.text();
+  assert.match(workbook,/增值税专用发票/);assert.match(workbook,/财务确认抵扣/);assert.match(workbook,/13\.00/);
   assert.equal(app.run('state.records.length'),1);assert.equal(app.run('totalAmount(countedRecords())'),113);
 });
 
