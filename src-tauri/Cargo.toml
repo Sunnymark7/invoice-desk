@@ -1,6 +1,6 @@
 [package]
 name = "invoice-desk"
-version = "0.4.5"
+version = "0.4.6"
 authors = ["Ysneuro"]
 description = "Local invoice review and export workspace"
 edition = "2021"

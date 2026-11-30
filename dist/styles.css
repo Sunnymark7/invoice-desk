@@ -1608,13 +1608,15 @@ body.has-files #resultsPanel::after{position:absolute;right:28px;bottom:24px;wid
 .batch-export-dialog footer{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
 .batch-export-dialog footer button,.tour-actions button{min-height:44px}
 .tour-start{margin-top:8px}
-.tour-card{position:fixed;z-index:10001;width:min(320px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow:auto;padding:14px 16px;border:1px solid #65a896;border-radius:14px;background:#fbfffd;color:#183e34;box-shadow:0 12px 38px #12332935}
+.tour-spotlight{position:fixed;z-index:10000;pointer-events:none;border-radius:12px;outline:3px solid #ffc052;box-shadow:0 0 0 150vmax #14252178,0 0 16px 4px #ffc05260;contain:layout style}
+.tour-spotlight[hidden]{display:none}
+.tour-card{position:fixed;z-index:10001;width:min(320px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto;padding:14px 16px;border:1px solid #dda747;border-radius:14px;background:#fffdf6;color:#312710;box-shadow:0 12px 38px #171d183d}
 .tour-card[hidden],.tour-card [hidden]{display:none!important}
 .tour-card strong{font-size:1.05rem}
-.tour-card p{margin:5px 0 10px;color:#3d6257;font-size:.875rem;line-height:1.5}
-.tour-label{margin-bottom:4px;font-size:.75rem;font-weight:700;color:#326b59}
+.tour-card p{margin:5px 0 10px;color:#564624;font-size:.875rem;line-height:1.5}
+.tour-label{margin-bottom:4px;font-size:.75rem;font-weight:700;color:#80510e}
 .tour-actions{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
 .tour-actions button{font-size:.8rem;padding:6px 12px}
-.tour-target{outline:3px solid #087b73!important;outline-offset:3px;animation:tour-highlight 1.1s ease-out 2}
-@keyframes tour-highlight{0%{box-shadow:0 0 0 0 #169a7c73}100%{box-shadow:0 0 0 9px #169a7c00}}
-@media(prefers-reduced-motion:reduce){.tour-target{animation:none}}
+.tour-target{outline:2px solid #b07820!important;outline-offset:2px}
+button.tour-target:not(:disabled):not(.invoice-page-preview),select.tour-target:not(:disabled){background:#ffdfa0!important;color:#422904!important;border-color:#a66d0e!important}
+.tour-target:focus-visible{outline:3px solid #673e05!important}

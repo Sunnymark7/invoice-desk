@@ -6,10 +6,10 @@
   <meta name="description" content="在浏览器本地识别、核对、汇总并合并 PDF 发票。">
   <title>票据台</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23151b2b'/%3E%3Cpath d='M19 13h26v38l-5-3-4 3-4-3-4 3-4-3-5 3V13Z' fill='%23f6f3eb'/%3E%3Cpath d='M25 23h14M25 31h14M25 39h8' stroke='%23e56f3e' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="./styles.css?v=20261130-v045">
+  <link rel="stylesheet" href="./styles.css?v=20261130-v046">
 </head>
 <body>
-<div class="corner-tools"><a id="desktopDownload" class="usage-chip" href="https://github.com/Sunnymark7/invoice-desk/releases/download/v0.4.5/invoice-desk_0.4.5_x64-setup.exe" target="_blank" rel="noopener noreferrer">下载 Windows 版</a><button id="updateButton" class="usage-chip" type="button" hidden>检查更新</button><button class="usage-chip usage-corner" type="button" data-usage-button><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3M16 5a3 3 0 0 1 0 6M17 14a5 5 0 0 1 4 5v2"/></svg><span>今日访客</span><strong data-usage-count>加载中</strong></button></div>
+<div class="corner-tools"><a id="desktopDownload" class="usage-chip" href="https://github.com/Sunnymark7/invoice-desk/releases/download/v0.4.6/invoice-desk_0.4.6_x64-setup.exe" target="_blank" rel="noopener noreferrer">下载 Windows 版</a><button id="updateButton" class="usage-chip" type="button" hidden>检查更新</button><button class="usage-chip usage-corner" type="button" data-usage-button><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3M16 5a3 3 0 0 1 0 6M17 14a5 5 0 0 1 4 5v2"/></svg><span>今日访客</span><strong data-usage-count>加载中</strong></button></div>
 <main class="shell">
     <section id="reviewView" class="app-view active" aria-label="票据整理">
       <section id="uploadPanel" class="upload-panel landing-panel" aria-labelledby="landingTitle">
@@ -274,9 +274,10 @@
   <script src="./vendor/pdf-lib.min.js"></script>
   <script src="./vendor/tesseract.min.js"></script>
   <script src="./desktop.js?v=20261129-v041"></script>
-  <script type="module" src="./app.js?v=20261130-v045"></script>
+  <script type="module" src="./app.js?v=20261130-v046"></script>
   <script type="module" src="./usage.js?v=20261129-v041"></script>
   <script type="module" src="./updater.js?v=20261129-v041"></script>
+<div id="tourSpotlight" class="tour-spotlight" aria-hidden="true" hidden></div>
 <aside id="tourCard" class="tour-card" aria-labelledby="tourHeading" hidden>
   <div class="tour-label" id="tourCount"></div><div role="status" aria-live="polite"><strong id="tourHeading"></strong><p id="tourMessage"></p></div>
   <div class="tour-actions"><button id="tourSkip" class="secondary-button" type="button">退出引导</button><button id="tourNext" class="secondary-button" type="button" hidden>跳过这一步</button></div>

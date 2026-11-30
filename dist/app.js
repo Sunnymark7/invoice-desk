@@ -6,7 +6,7 @@ import { recognizeScan, releaseScanWorker } from './ocr-client.js?v=20261125-fin
 import { clipboardFiles, isTextPasteTarget } from './import-clipboard.js?v=20261125-finance-page';
 import { auditInvoices } from './audit-plugin.js?v=20261129-lemon';
 import { makeWorkbook, zip } from './workbook.js?v=20261130-v045';
-import { createTour } from './tour.js?v=20261130-v045';
+import { createTour } from './tour.js?v=20261130-v046';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = './vendor/pdf.worker.min.mjs';
 

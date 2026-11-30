@@ -1,39 +1,108 @@
 const storageKey = 'invoice-desk.onboarding.v1';
+const settle = 'cubic-bezier(0.23, 1, 0.32, 1)';
+const travel = 'cubic-bezier(0.77, 0, 0.175, 1)';
+const gap = 8;
+
+function spotlightBounds(rect) {
+  const left = Math.max(2,rect.left-gap), top = Math.max(2,rect.top-gap);
+  return {
+    left,top,
+    width: Math.min(window.innerWidth-2,rect.right+gap)-left,
+    height: Math.min(window.innerHeight-2,rect.bottom+gap)-top
+  };
+}
+
+function rectangleStyle(rect) {
+  return {left:rect.left+'px',top:rect.top+'px',width:rect.width+'px',height:rect.height+'px'};
+}
+
+function contracted(from,to) {
+  const x = (from.left+from.width/2)*.42+(to.left+to.width/2)*.58;
+  const y = (from.top+from.height/2)*.42+(to.top+to.height/2)*.58;
+  const diameter = Math.min(30,from.width,from.height,to.width,to.height)*.72;
+  return {left:x-diameter/2,top:y-diameter/2,width:diameter,height:diameter};
+}
 
 export function createTour(steps, firstStep) {
   const card = document.getElementById('tourCard');
+  const spotlight = document.getElementById('tourSpotlight');
   const title = document.getElementById('tourHeading');
   const message = document.getElementById('tourMessage');
   const count = document.getElementById('tourCount');
   const nextButton = document.getElementById('tourNext');
   const positions = Object.keys(steps);
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   let active = '', target = null, frame = 0;
+  let destination = null, spotlightMotion, pulseMotion, cardMotion;
 
-  function place() {
+  function hideSpotlight() {
+    spotlightMotion?.cancel();
+    pulseMotion?.cancel();
+    spotlight.hidden = true;
+    destination = null;
+  }
+
+  function moveSpotlight(rect, animate) {
+    const bounds = spotlightBounds(rect);
+    if (!animate && destination && Object.keys(bounds).every(key=>bounds[key]===destination[key])) return;
+    const previous = spotlight.hidden ? null : spotlight.getBoundingClientRect();
+    spotlightMotion?.cancel();
+    spotlight.hidden=false;
+    Object.assign(spotlight.style, rectangleStyle(bounds));
+    destination = bounds;
+    if (!animate || reducedMotion.matches) {
+      if (reducedMotion.matches) pulseMotion?.cancel();
+      return;
+    }
+    pulseMotion?.cancel();
+    if (previous) {
+      spotlightMotion = spotlight.animate([
+        {...rectangleStyle(previous),easing:travel},
+        {...rectangleStyle(contracted(previous,bounds)),borderRadius:'999px',offset:.55,easing:settle},
+        {...rectangleStyle(bounds),borderRadius:'12px'}
+      ],{duration:280});
+    }
+    pulseMotion = spotlight.animate([
+      {outlineColor:'#ffcf72',outlineWidth:'5px'},
+      {outlineColor:'#fff1bc',outlineWidth:'2px',offset:.48},
+      {outlineColor:'#ffc052',outlineWidth:'3px'}
+    ],{duration:620,iterations:2,delay:previous?210:0,easing:'ease-in-out'});
+  }
+
+  function place(animate=false) {
     if (!active) return;
     const step = steps[active];
     const next = step.target();
-    if (target !== next) {
+    const rect = next?.getBoundingClientRect();
+    const visible = rect && rect.width>0 && rect.height>0 && rect.bottom>0 && rect.right>0 &&
+      rect.top<window.innerHeight && rect.left<window.innerWidth;
+    const host = next?.closest('dialog[open]') || document.body;
+    const otherModal = host===document.body && document.querySelector('dialog:modal');
+    const focusedTarget = visible && !otherModal ? next : null;
+    if (target !== focusedTarget) {
       target?.classList.remove('tour-target');
       target?.removeAttribute('data-tour-current');
-      target = next;
+      target = focusedTarget;
       target?.classList.add('tour-target');
       target?.setAttribute('data-tour-current','true');
     }
-    const host = next?.closest('dialog[open]') || document.body;
+    if (spotlight.parentElement !== host) host.append(spotlight);
     if (card.parentElement !== host) host.append(card);
-    card.hidden = [ ...document.querySelectorAll('dialog[open]') ].some(dialog => dialog !== host && !dialog.contains(host) && host === document.body);
+    card.hidden = Boolean(otherModal);
+    if (focusedTarget) moveSpotlight(rect,animate);
+    else hideSpotlight();
     if (card.hidden) return;
-    const rect = next?.getBoundingClientRect();
     const { width, height } = card.getBoundingClientRect();
-    const margin = 12;
-    const right = rect && rect.right + width + margin * 2 <= window.innerWidth;
-    const left = rect && rect.left >= width + margin * 2;
-    const below = rect && rect.bottom + height + margin * 2 <= window.innerHeight;
-    const x = right ? rect.right + margin : left ? rect.left - width - margin : rect ? rect.left : window.innerWidth - width - margin;
-    const y = right || left ? rect.top : below ? rect.bottom + margin : rect ? rect.top - height - margin : window.innerHeight - height - margin;
+    const margin = 16;
+    const anchor = focusedTarget ? rect : null;
+    const right = anchor && anchor.right + width + margin*2 <= window.innerWidth;
+    const left = anchor && anchor.left >= width + margin*2;
+    const below = anchor && anchor.bottom + height + margin*2 <= window.innerHeight;
+    const x = right ? anchor.right+margin : left ? anchor.left-width-margin : anchor ? anchor.left : window.innerWidth-width-margin;
+    const y = right||left ? anchor.top : below ? anchor.bottom+margin : anchor ? anchor.top-height-margin : window.innerHeight-height-margin;
     card.style.left = Math.max(margin, Math.min(x, window.innerWidth - width - margin)) + 'px';
     card.style.top = Math.max(margin, Math.min(y, window.innerHeight - height - margin)) + 'px';
+    card.style.transformOrigin = right ? 'left top' : left ? 'right top' : below ? 'top left' : 'bottom left';
   }
 
   function refresh() {
@@ -51,9 +120,11 @@ export function createTour(steps, firstStep) {
     nextButton.textContent = step.passLabel || '跳过这一步';
     const node = step.target();
     node?.scrollIntoView({ block:'nearest', inline:'nearest' });
-    place();
-    card.animate?.([{opacity:0,transform:'translateY(5px)'},{opacity:1,transform:'translateY(0)'}],
-      {duration:window.matchMedia('(prefers-reduced-motion: reduce)').matches?0:180});
+    place(true);
+    cardMotion?.cancel();
+    if (!card.hidden && !reducedMotion.matches) cardMotion = card.animate([
+      {opacity:.25,transform:'scale(.97)'},{opacity:1,transform:'scale(1)'}
+    ],{duration:180,easing:settle});
   }
 
   function finish() {
@@ -61,14 +132,22 @@ export function createTour(steps, firstStep) {
     target?.classList.remove('tour-target');
     target?.removeAttribute('data-tour-current');
     target=null;
+    cardMotion?.cancel();
+    hideSpotlight();
     card.hidden=true;
-    document.body.append(card);
+    document.body.append(spotlight,card);
     try { localStorage.setItem(storageKey,'done'); } catch { /* Storage can be disabled. */ }
   }
 
   document.getElementById('tourSkip').addEventListener('click',finish);
   nextButton.addEventListener('click',() => steps[active]?.pass?.());
   window.addEventListener('resize',refresh);
+  reducedMotion.addEventListener('change',()=>{
+    spotlightMotion?.cancel();
+    pulseMotion?.cancel();
+    cardMotion?.cancel();
+    refresh();
+  });
   document.addEventListener('scroll',refresh,true);
   document.addEventListener('close',refresh,true);
   document.addEventListener('keydown',event=>{
