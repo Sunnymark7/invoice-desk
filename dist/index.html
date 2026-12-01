@@ -6,7 +6,7 @@
   <meta name="description" content="在浏览器本地识别、核对、汇总并合并 PDF 发票。">
   <title>票据台</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23151b2b'/%3E%3Cpath d='M19 13h26v38l-5-3-4 3-4-3-4 3-4-3-5 3V13Z' fill='%23f6f3eb'/%3E%3Cpath d='M25 23h14M25 31h14M25 39h8' stroke='%23e56f3e' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="./styles.css?v=20261202-mileage-batch">
+  <link rel="stylesheet" href="./styles.css?v=20261202-notices">
 </head>
 <body>
 <div class="corner-tools"><button id="startTourButton" class="usage-chip tour-start" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.4 9a2.7 2.7 0 1 1 4.4 2.1c-1.1.8-1.8 1.2-1.8 2.6m0 3.2h.01"/></svg>操作引导</button><a id="desktopDownload" class="usage-chip" href="https://github.com/Sunnymark7/invoice-desk/releases/download/v0.4.8/invoice-desk_0.4.8_x64-setup.exe" target="_blank" rel="noopener noreferrer">下载 Windows 版</a><button id="updateButton" class="usage-chip" type="button" hidden>检查更新</button><button class="usage-chip usage-corner" type="button" data-usage-button><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3M16 5a3 3 0 0 1 0 6M17 14a5 5 0 0 1 4 5v2"/></svg><span>今日访客</span><strong data-usage-count>加载中</strong></button></div>
@@ -283,7 +283,7 @@
   <script src="./vendor/pdf-lib.min.js"></script>
   <script src="./vendor/tesseract.min.js"></script>
   <script src="./desktop.js?v=20261201-v048"></script>
-  <script type="module" src="./app.js?v=20261202-mileage-batch"></script>
+  <script type="module" src="./app.js?v=20261202-notices"></script>
   <script type="module" src="./usage.js?v=20261201-v048"></script>
   <script type="module" src="./updater.js?v=20261129-v041"></script>
 <dialog id="tourWorkspace" class="tour-workspace" aria-label="虚拟发票操作引导"><iframe id="tourFrame" title="虚拟发票演练"></iframe></dialog>

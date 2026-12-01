@@ -1581,6 +1581,15 @@ body.has-files #resultsPanel::after{position:absolute;right:28px;bottom:24px;wid
 .activity-stage{font-weight:600}
 .activity-recent{color:#48685e}
 .batch-activity .activity-link{min-height:36px;padding:5px 11px;white-space:nowrap;font-size:.8125rem}
+.workspace-fixed .activity-complete{grid-template-columns:auto auto minmax(0,1fr) auto auto;align-items:center;gap:8px 12px;padding:6px 12px}
+.workspace-fixed .activity-complete :is(.activity-top,.activity-bottom){display:contents}
+.workspace-fixed .activity-complete :is(progress,.activity-recent){display:none}
+.workspace-fixed .activity-complete .activity-count{margin-left:0}
+.workspace-fixed .activity-complete .activity-dismiss{grid-column:5;grid-row:1}
+.workspace-fixed .activity-complete .activity-link{grid-column:4;grid-row:1}
+.workspace-fixed .page-delete-notice{margin-block:6px 8px;padding:6px 12px}
+.workspace-fixed #undoPageDeleteButton{min-height:44px;padding:6px 12px}
+@media(max-width:600px){.workspace-fixed .activity-complete{grid-template-columns:auto auto minmax(0,1fr) auto}.workspace-fixed .activity-complete .activity-dismiss{grid-column:4}.workspace-fixed .activity-complete .activity-link{grid-column:4;grid-row:2}.workspace-fixed .activity-complete .activity-text{grid-column:1 / 4;grid-row:2}}
 .verification-badge[data-result="working"]{background:#e1f2ee;color:#195e52}
 .details-preview-tools{display:flex;align-items:center;justify-content:space-between;gap:8px 20px;flex-wrap:wrap;padding:0 24px 10px}
 .details-preview-tools .details-hint{margin:0;padding:0}

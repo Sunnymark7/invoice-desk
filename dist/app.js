@@ -50,6 +50,8 @@ let detailSnapshot = null;
 let detailsSubmissionView = false;
 let tour, mileageScanner;
 let importActivity = null, verificationActivity = null;
+const batchNoticeDuration = 15000;
+let importNoticeTimer, deleteNoticeTimer, visibleDeletion;
 const detailSelection = new Set();
 let buyerCheckState = null;
 let financeRecordId = '';
@@ -297,8 +299,8 @@ el('revealSelectionButton').addEventListener('click', revealSelection);
 el('mergeSelectedButton').addEventListener('click', () => openBuyerCheck('pdf', true));
 el('deleteSelectedButton').addEventListener('click', deleteSelectedInvoices);
 el('undoEmptyDeleteButton').addEventListener('click', undoPageDelete);
-el('dismissDeleteNoticeButton').addEventListener('click', () => { renderDeleteNotice.dismissedEntry = deletedPages.at(-1); el('pageDeleteNotice').hidden = true; });
-el('dismissUndoEmptyToastButton').addEventListener('click', () => { el('undoEmptyDeleteToast').hidden = true; clearTimeout(renderDeleteNotice.undoTimer); });
+el('dismissDeleteNoticeButton').addEventListener('click', dismissDeleteNotice);
+el('dismissUndoEmptyToastButton').addEventListener('click', dismissDeleteNotice);
 document.addEventListener('keydown', event => { if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z' && !event.target?.closest?.('input,select,textarea,dialog') && deletedPages.length) { event.preventDefault(); undoPageDelete(); } });
 el('addMoreButton').addEventListener('click',chooseInvoices);
 el('continueImportButton').addEventListener('click',chooseInvoices);
@@ -425,8 +427,8 @@ el('financeApiToolsButton').addEventListener('click',()=>{
   renderFinanceBatchPlan();el('financeToolsDialog').showModal();void hydrateApiVerification();
 });
 el('financeToolsClose').addEventListener('click',()=>el('financeToolsDialog').close());
-el('recognitionDismiss').addEventListener('click',()=>{if(!importActivity?.running){importActivity=null;renderImportActivity();}});
-el('financeImportDismiss').addEventListener('click',()=>{if(!importActivity?.running){importActivity=null;renderImportActivity();}});
+el('recognitionDismiss').addEventListener('click', dismissImportNotice);
+el('financeImportDismiss').addEventListener('click', dismissImportNotice);
 el('verificationDismiss').addEventListener('click',()=>{if(!verificationActivity?.running){verificationActivity=null;renderVerificationActivity();}});
 el('recognitionLatest').addEventListener('click',()=>{
   const unit=state.units.find(unit=>unit.fileId===importActivity?.latestId);
@@ -620,6 +622,7 @@ async function addFiles(fileList, sampleTexts = null) {
   const previousOrderMode = state.records.length ? orderMode : 'import';
   const items = incoming.map(file => ({ file, id: crypto.randomUUID(), status: '等待识别', pages: 0, kind: '' }));
   state.files.push(...items);
+  clearTimeout(importNoticeTimer);
   importActivity = { running:true, total:items.length, done:0, failed:0, review:0, recognized:0, duplicates:0, attachments:0, latest:'', latestId:'', stage:'' };
   verificationActivity=null;
   renderVerificationActivity();
@@ -668,6 +671,7 @@ async function addFiles(fileList, sampleTexts = null) {
   syncRecordsToUnits();
   importActivity.running = false;
   importActivity.stage = '';
+  importNoticeTimer = setTimeout(dismissImportNotice, batchNoticeDuration);
   renderImportActivity();
   if(state.activeView==='finance')void hydrateApiVerification();
   render();
@@ -757,7 +761,7 @@ async function replaceInvoice(recordId, file) {
     state.records.splice(recordIndex, 1, replacement);
     state.units = state.units.filter(unit => unit.recordId !== recordId);
     state.units.splice(at, 0, ...units);
-    deletedPages.push(history);
+    addDeletionHistory(history);
     state.skippedPages += batch.skippedPages;
     reconcileFlightAmounts();
     rebuildInvoiceKeys();
@@ -1846,7 +1850,7 @@ function deleteSelectedInvoices() {
   if (!records.length) return;
   const entries = state.units.map((unit, index) => ({ unit: { ...unit }, index,
     previousId: state.units[index - 1]?.id, nextId: state.units[index + 1]?.id })).filter(item => selectedRecords.has(item.unit.recordId));
-  deletedPages.push({ kind: 'batch', records, entries });
+  addDeletionHistory({ kind: 'batch', records, entries });
   state.units = state.units.filter(unit => !selectedRecords.has(unit.recordId));
   state.records = state.records.filter(record => !selectedRecords.has(record.id));
   selectedRecords.clear(); selectionAnchor = '';
@@ -1897,21 +1901,30 @@ function undoBatchDelete() {
   toast(batch.kind === 'replace' ? '已撤销替换，原发票及金额已恢复' : `已恢复 ${batch.records.length} 条票据`);
 }
 
+function addDeletionHistory(entry) {
+  deletedPages.push(entry);
+  visibleDeletion = entry;
+  clearTimeout(deleteNoticeTimer);
+  deleteNoticeTimer = setTimeout(dismissDeleteNotice, batchNoticeDuration);
+}
+
+function dismissDeleteNotice() {
+  clearTimeout(deleteNoticeTimer);
+  visibleDeletion = undefined;
+  renderDeleteNotice();
+}
+
 function renderDeleteNotice() {
-  el('pageDeleteNotice').hidden = !deletedPages.length || renderDeleteNotice.dismissedEntry === deletedPages.at(-1);
-  el('undoPageDeleteButton').disabled = isLocked();
   const last = deletedPages.at(-1);
+  const visible = Boolean(last && last === visibleDeletion);
+  el('pageDeleteNotice').hidden = !visible || !state.records.length;
+  el('undoEmptyDeleteToast').hidden = !visible || Boolean(state.records.length);
+  el('undoPageDeleteButton').disabled = isLocked();
   el('undoPageDeleteButton').textContent = last?.kind === 'replace' ? '撤销替换' : '撤销删除';
-  if (last) el('pageDeleteMessage').textContent = last.kind === 'replace'
+  if (visible) el('pageDeleteMessage').textContent = last.kind === 'replace'
     ? `已替换 ${last.source}，保留原位置，可撤销。` : last.kind === 'batch'
     ? `已删除 ${last.records.length} 条票据，原始文件不变。`
     : `已移除 ${last.unit.source}，原始文件不变。`;
-  if (last && !state.records.length && renderDeleteNotice.lastEmptyEntry !== last) {
-    renderDeleteNotice.lastEmptyEntry = last;
-    el('undoEmptyDeleteToast').hidden = false;
-    clearTimeout(renderDeleteNotice.undoTimer);
-    renderDeleteNotice.undoTimer = setTimeout(() => { el('undoEmptyDeleteToast').hidden = true; }, 8000);
-  } else if (!last || state.records.length) el('undoEmptyDeleteToast').hidden = true;
 }
 
 
@@ -2266,7 +2279,7 @@ function deletePage(id) {
   const unit = state.units[index];
   const record = state.records.find(record => record.id === unit?.recordId);
   if (!unit || !record) return;
-  deletedPages.push({ unit, record: { ...record, pages: [...(record.pages || [record.page])] }, index,
+  addDeletionHistory({ unit, record: { ...record, pages: [...(record.pages || [record.page])] }, index,
     previousId: state.units[index - 1]?.id, nextId: state.units[index + 1]?.id });
   state.units.splice(index, 1);
   if (state.units.some(item => item.recordId === record.id)) syncRecordPages(record);
@@ -3973,6 +3986,8 @@ function clearAll() {
   reviewType = '';
   el('reviewSearch').value = '';
   deletedPages.length = 0;
+  dismissDeleteNotice();
+  dismissImportNotice();
   state.files.forEach(item => item.pdfDoc?.destroy?.());
   state.files = [];
   state.records = [];
@@ -4125,7 +4140,9 @@ function setProgress(show, value, label) {
 }
 
 function renderActivity(prefix, activity, title, summary, canOpen) {
-  el(prefix+'Activity').hidden=!activity;
+  const panel = el(prefix+'Activity');
+  panel.hidden = !activity;
+  panel.classList.toggle('activity-complete', Boolean(activity && !activity.running));
   if(!activity)return;
   el(prefix+'Heading').textContent=title;
   el(prefix+'Count').textContent=activity.done+' / '+activity.total;
@@ -4146,6 +4163,13 @@ function renderActivity(prefix, activity, title, summary, canOpen) {
   latestText.textContent=activity.latest?'最近完成 · '+activity.latest:'';
   latestText.hidden=!activity.latest;
   el(prefix+'Dismiss').hidden=activity.running;
+}
+
+function dismissImportNotice() {
+  if (importActivity?.running) return;
+  clearTimeout(importNoticeTimer);
+  importActivity = null;
+  renderImportActivity();
 }
 
 function renderImportActivity() {
@@ -4218,7 +4242,7 @@ if(tourDemo){
     previewClose:{target:()=>el('closePreviewButton'),title:'返回批次列表',message:'关闭预览，继续整理本批票据。'},
     sort:{target:()=>el('sortModeSelect'),title:'安排合并顺序',message:'默认保留导入顺序。可以试一下开票时间或凭证配对，也可以直接拖动卡片。',pass:()=>tour.advance('sort','delete'),passLabel:'保持导入顺序'},
     delete:{target:()=>document.querySelector('[data-unit-delete]'),title:'删除票面的一页',message:'点击票面右上角的 × 可删除单页。若要用另一个文件替换整张票据，可使用卡片上的「替换」。',pass:()=>tour.advance('delete','details')},
-    undo:{target:()=>el('undoPageDeleteButton'),title:'撤销刚才的删除',message:'点击撤销，把票面放回原来的位置。整票替换也支持撤销。'},
+    undo:{target:()=>el('undoPageDeleteButton'),title:'撤销刚才的删除',message:'点击撤销，把票面放回原来的位置。提示收起后可用 Ctrl+Z 撤销。',pass:()=>tour.advance('undo','details'),passLabel:'继续演练'},
     details:{target:()=>el('exportButton'),title:'查看报销明细',message:'打开明细查看金额、合并 PDF 页码和发票抬头。附件单独列出，金额不会计入合计。'},
     submission:{target:()=>el('detailsSubmissionView'),title:'预览提交版表格',message:'点击切换，检查 Excel 列顺序、报销金额和对应的 PDF 页码。'},
     detailsClose:{target:()=>el('closeDetailsButton'),title:'关闭明细',message:'核对视图里可以按需复制明细。关闭后继续查看财务审查。'},
