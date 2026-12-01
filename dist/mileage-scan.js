@@ -1,4 +1,4 @@
-import {hasMileageLabel, parseMileageText} from './mileage.js?v=20261201-v048';
+import {hasMileageLabel, parseMileageText} from './mileage.js?v=20261202-mileage-batch';
 import {createScanReader} from './ocr-client.js?v=20261201-v048';
 
 export function createMileageScanner() {
@@ -24,25 +24,26 @@ export function createMileageScanner() {
     finally { clearTimeout(timer); }
   }
 
-  async function scan(file) {
-    const bitmap = await createImageBitmap(file, {imageOrientation: 'from-image'});
-    try {
-      if (bitmap.height >= bitmap.width * 1.55) {
-        // On the completed trip card, mileage is the first column. Exclude the map and speed columns.
-        const column = await read(bitmap, [.075, .775, .23, .075]);
-        if (hasMileageLabel(column)) {
-          // A separate crop excludes the label and prevents OCR from duplicating the last digit.
-          const value = parseMileageText(await read(bitmap, [.10, .779, .18, .047]), true);
-          if (value.kind === 'actual') return value;
-        }
-        const result = parseMileageText(column);
-        if (result.kind === 'actual') return result;
-        const lower = await read(bitmap, [.035, .64, .93, .33]);
-        const lowerResult = parseMileageText(lower);
-        if (lowerResult.kind !== 'review') return lowerResult;
-      }
-      return parseMileageText(await read(bitmap, [0, 0, 1, 1]));
-    } finally { bitmap.close(); }
+  async function scan(bitmap) {
+    if (bitmap.height < bitmap.width * 1.55) return null;
+    // On the completed trip card, mileage is the first column. Exclude the map and speed columns.
+    const column = await read(bitmap, [.075, .775, .23, .075]);
+    if (hasMileageLabel(column)) {
+      // A separate crop prevents OCR from duplicating the last digit beside the unit.
+      const value = parseMileageText(await read(bitmap, [.10, .779, .18, .047]), true);
+      if (value.kind === 'actual') return value;
+    }
+    const result = parseMileageText(column);
+    if (result.kind === 'actual') return result;
+    const lower = await read(bitmap, [.035, .64, .93, .33]);
+    const lowerResult = parseMileageText(lower);
+    if (lowerResult.kind === 'planned') {
+      // Read the route cards without the map scale or controls.
+      const routes = await read(bitmap, [.048, .685, .72, .095]).catch(() => '');
+      return parseMileageText('路线规划\n' + routes);
+    }
+    if (lowerResult.kind === 'actual') return lowerResult;
+    return hasMileageLabel(column) || hasMileageLabel(lower) ? {kind:'actual', metres:null} : null;
   }
 
   return {scan, release: releaseScanWorker};

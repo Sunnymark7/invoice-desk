@@ -8,7 +8,8 @@ import { auditInvoices } from './audit-plugin.js?v=20261129-lemon';
 import { makeWorkbook, zip } from './workbook.js?v=20261130-v045';
 import { createTour, tourSeen, markTourSeen } from './tour.js?v=20261130-v047';
 import { createTourFiles } from './tour-demo.js?v=20261130-v047';
-import { mountMileage } from './mileage-ui.js?v=20261201-v048';
+import { createMileageScanner } from './mileage-scan.js?v=20261202-mileage-batch';
+import { hasMileageLabel, isMileageRecord, mileageCents, mileageFields, parseKilometres, parseMileageText } from './mileage.js?v=20261202-mileage-batch';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = './vendor/pdf.worker.min.mjs';
 
@@ -23,6 +24,7 @@ let thumbnailObserver;
 let thumbnailQueue = Promise.resolve();
 const deletedPages = [];
 let reviewFilter = 'all';
+let reviewType = '';
 let orderMode = 'import';
 let secondarySort = 'none';
 let layoutMode = 'grid';
@@ -46,7 +48,7 @@ let previewRecordScope = null;
 let replacementTargetId = '';
 let detailSnapshot = null;
 let detailsSubmissionView = false;
-let tour, mileage;
+let tour, mileageScanner;
 let importActivity = null, verificationActivity = null;
 const detailSelection = new Set();
 let buyerCheckState = null;
@@ -121,6 +123,19 @@ document.querySelectorAll('[data-filter]').forEach(button => button.addEventList
   reviewFilter = button.dataset.filter;
   renderInvoiceTable();
 }));
+el('reviewTypeSelect').addEventListener('change', event => {
+  reviewType = event.target.value;
+  renderInvoiceTable();
+});
+el('mileageBatchVehicle').addEventListener('change', event => {
+  const vehicle = event.target.value;
+  event.target.value = '';
+  if (isLocked() || !vehicle) return;
+  for (const record of state.records.filter(isMileageRecord)) {
+    Object.assign(record, mileageFields({...record.mileage, vehicle}, record.confirmed));
+  }
+  render();
+});
 fileInput.addEventListener('change', () => addFiles(fileInput.files));
 ['replacementInput', 'previewReplacementInput'].forEach(id => el(id).addEventListener('change', event => {
   const file = event.target.files?.[0];
@@ -139,11 +154,7 @@ el('previewBuyerCheckButton').addEventListener('click', () => {
   if (recordId) openBuyerCheck('check', false, recordId);
 });
 let fileDragDepth = 0;
-function setWindowFileHover(active) { el('windowDropHint').hidden = !active || el('mileageDialog').open; }
-function importDroppedFiles(files) {
-  if (el('mileageDialog').open) return mileage?.addFiles(files);
-  return addFiles(files);
-}
+function setWindowFileHover(active) { el('windowDropHint').hidden = !active; }
 function isFileDrag(event) { return [...(event.dataTransfer?.types || [])].includes('Files'); }
 document.addEventListener('dragenter', event => {
   if (!isFileDrag(event) || window.invoiceDesktop?.nativeDrops) return;
@@ -161,11 +172,11 @@ document.addEventListener('dragleave', event => {
 document.addEventListener('drop', event => {
   if (!isFileDrag(event) || window.invoiceDesktop?.nativeDrops) return;
   event.preventDefault(); fileDragDepth = 0; setWindowFileHover(false);
-  importDroppedFiles(event.dataTransfer.files);
+  addFiles(event.dataTransfer.files);
 });
 window.addEventListener('blur', () => { fileDragDepth = 0; setWindowFileHover(false); });
 if (window.invoiceDesktop?.onFilesDropped) {
-  window.invoiceDesktop.onFilesDropped(importDroppedFiles, setWindowFileHover,
+  window.invoiceDesktop.onFilesDropped(files => addFiles(files), setWindowFileHover,
     error => toast(`拖入文件失败：${error.message || error}`)).catch(error => {
       console.warn('native file drop', error);
       toast('窗口拖入暂不可用，可点击导入区域选择文件');
@@ -422,7 +433,7 @@ el('recognitionLatest').addEventListener('click',()=>{
   if(unit)void openPreview(unit.id);
 });
 el('financeImportLatest').addEventListener('click',()=>{
-  const record=state.records.find(record=>record.fileId===importActivity?.latestId);
+  const record=financeRecords().find(record=>record.fileId===importActivity?.latestId);
   if(record)inspectFinanceResult(record.id);
 });
 el('verificationLatest').addEventListener('click',()=>inspectFinanceResult(verificationActivity?.latestId));
@@ -494,6 +505,7 @@ el('sortModeSelect').addEventListener('change', event => {
   else if (event.target.value === 'company-desc') sortByCompanyName(false, true);
   else if (event.target.value === 'amount') sortByPrice();
   else if (event.target.value === 'amount-desc') sortByPrice(false, true);
+  else if (event.target.value === 'type') sortInvoiceGroups('type');
   else if (event.target.value === 'paired') { autoArrangeFiles(); setOrderMode(orderMode); }
   else restoreImportOrder();
   closeSortPanel();
@@ -543,7 +555,19 @@ function markPreviewDirty(event) {
   previewDirty = true;
   el('previewSaveHint').textContent = '有修改未保存';
 }
-el('previewForm').addEventListener('input', markPreviewDirty);
+el('previewForm').addEventListener('input', event => {
+  markPreviewDirty(event);
+  if (event.target.id === 'previewMileageKm' || event.target.id === 'previewMileageVehicle' || event.target.id === 'previewMileageAccepted') {
+    if (event.target.id !== 'previewMileageAccepted') el('previewMileageAccepted').checked = false;
+    updateMileagePreview();
+  }
+});
+el('previewMileageChoices').addEventListener('change', event => {
+  if (!event.target.value) return;
+  el('previewMileageKm').value = event.target.value;
+  el('previewMileageAccepted').checked = false;
+  updateMileagePreview();
+});
 el('previewForm').addEventListener('change', markPreviewDirty);
 window.addEventListener('beforeunload', event => {
   if(tourDemo)return;
@@ -660,7 +684,6 @@ function handleFilePaste(event) {
   const files=clipboardFiles(event.clipboardData);
   if(!files.length)return;
   event.preventDefault();
-  if(el('mileageDialog').open)return mileage?.addFiles(files);
   if(el('previewDialog').open||el('editDialog').open||el('detailsDialog').open||el('buyerCheckDialog').open||el('financeVerificationDialog').open)return toast('请先关闭当前核对窗口，再粘贴新票据');
   return addFiles(files);
 }
@@ -779,7 +802,7 @@ async function processFile(item, fileIndex, fileCount, batch = state) {
   return processPdfBytes(item, bytes, fileIndex, fileCount, null, batch);
 }
 
-async function processPdfBytes(item, bytes, fileIndex, fileCount, providedTexts = null, batch = state, providedFallbackTexts = []) {
+async function processPdfBytes(item, bytes, fileIndex, fileCount, providedTexts = null, batch = state, providedFallbackTexts = [], mileage = null) {
   item.pdfBytes = bytes;
   const loadingTask = pdfjsLib.getDocument({
     data: bytes.slice(),
@@ -798,6 +821,15 @@ async function processPdfBytes(item, bytes, fileIndex, fileCount, providedTexts 
   item.recognizedPages = 0;
   item.skippedPages = 0;
   item.duplicatePages = 0;
+  if (mileage && pdf.numPages === 1) {
+    await withTimeout(pdf.getPage(1), 15000, '读取行程截图超时');
+    const record = makeRecord({ fileId:item.id, source:item.file.name, category:'因公驾车',
+      ...mileageFields({ kind:mileage.kind, metres:mileage.metres, estimates:mileage.estimates || [], vehicle:'' }, false) });
+    item.recognizedPages = 1;
+    batch.records.push(record);
+    batch.units.push({ id:crypto.randomUUID(), fileId:item.id, recordId:record.id, page:1, source:item.file.name, text:'', importOrder:batch.files.indexOf(item) * 1000000 });
+    return;
+  }
   for (let pageNo = 1; pageNo <= pdf.numPages; pageNo++) {
     try {
       const page = await withTimeout(pdf.getPage(pageNo), 15000, `读取第 ${pageNo} 页超时`);
@@ -877,10 +909,19 @@ async function processImageFile(item, bytes, fileIndex, fileCount, batch = state
   context.fillStyle = '#fff';
   context.fillRect(0, 0, canvas.width, canvas.height);
   context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  bitmap.close?.();
-  const text = await ocrCanvas(canvas, Math.round(((fileIndex + .5) / fileCount) * 88), item.file.name).catch(() => '');
+  let trip;
+  try {
+    mileageScanner ||= createMileageScanner();
+    trip = await mileageScanner.scan(bitmap).catch(() => null);
+  } finally { bitmap.close?.(); }
+  const text = trip ? '' : await ocrCanvas(canvas, Math.round(((fileIndex + .5) / fileCount) * 88), item.file.name).catch(() => '');
+  if (!trip && text && !hasRecognizableSignal(text)) {
+    const detected = parseMileageText(text);
+    if (detected.kind !== 'review') trip = detected;
+    else if (hasMileageLabel(text)) trip = {kind:'actual', metres:null};
+  }
   const pdfBytes = await canvasToPdf(canvas);
-  await processPdfBytes(item, pdfBytes, fileIndex, fileCount, [''], batch, [text]);
+  await processPdfBytes(item, pdfBytes, fileIndex, fileCount, [''], batch, [text], trip);
 }
 
 async function processOfdFile(item, bytes, fileIndex, fileCount, batch = state) {
@@ -1012,6 +1053,7 @@ async function ocrCanvasTesseract(canvas, pct, fileName) {
 
 async function releaseOcrWorker() {
   releaseScanWorker();
+  mileageScanner?.release();
   const worker = sharedOcrWorker;
   sharedOcrWorker = null; ocrInitializing = null;
   await worker?.terminate().catch(() => {});
@@ -1062,6 +1104,7 @@ function withTimeout(promise, ms, message, onTimeout) {
 }
 
 function invoiceDedupKeys(record, text) {
+  if (isMileageRecord(record)) return [];
   const normalize = value => String(value || '').toUpperCase().replace(/[^0-9A-Z\u4e00-\u9fff]/g, '');
   const number = normalize(record.number);
   if (number.length >= 10) return [`number:${number}`];
@@ -1510,8 +1553,15 @@ function totalAmount(records) {
   return records.reduce((sum, record) => sum + Math.round(record.amount * 100), 0) / 100;
 }
 
+function mileageDescription(record) {
+  const {metres, vehicle} = record.mileage;
+  const units = metres ? `${metres / 1000} 公里` : '里程待核对';
+  return [units, vehicle === 'fuel' ? '油车 · ¥1.00/公里' : vehicle === 'electric' ? '电车 · ¥0.50/公里' : '车型未选'].join(' · ');
+}
+
 function matchesReviewFilter(record, filter) {
   if (filter === 'all') return true;
+  if (filter === 'mileage') return isMileageRecord(record);
   if (isFinanceAttachment(record)) return filter === 'attachment';
   if (filter === 'confirmed') return record.status === 'ready' && record.confirmed;
   if (filter === 'ready') return record.status === 'ready' && !record.confirmed;
@@ -1568,7 +1618,7 @@ function applyInvoiceFieldVisibility(persist = false) {
 }
 
 function setOrderMode(mode) {
-  orderMode = ['import', 'date', 'date-desc', 'company', 'company-desc', 'amount', 'amount-desc', 'paired', 'manual'].includes(mode) ? mode : 'import';
+  orderMode = ['import', 'date', 'date-desc', 'company', 'company-desc', 'amount', 'amount-desc', 'type', 'paired', 'manual'].includes(mode) ? mode : 'import';
   el('sortModeSelect').value = orderMode;
   const primary = getSortDefinition(orderMode);
   if (primary && getSortDefinition(secondarySort)?.field === primary.field) secondarySort = 'none';
@@ -1577,6 +1627,24 @@ function setOrderMode(mode) {
 }
 
 function renderInvoiceTable() {
+  const mileageRecords = state.records.filter(isMileageRecord);
+  if (reviewFilter === 'mileage' && !mileageRecords.length) reviewFilter = 'all';
+  el('mileageSummary').hidden = reviewFilter !== 'mileage';
+  el('mileageBatchVehicle').disabled = isLocked();
+  const paidTrips = countedRecords(mileageRecords);
+  el('mileageDistance').textContent = `${paidTrips.reduce((sum, record) => sum + record.mileage.metres, 0) / 1000} 公里`;
+  el('mileageTotal').textContent = `¥${money.format(totalAmount(paidTrips))}`;
+  el('mileagePending').textContent = mileageRecords.length === paidTrips.length ? '' : `${mileageRecords.length - paidTrips.length} 条待核对或选车型`;
+  const types = [...new Set(state.records.filter(record => matchesReviewFilter(record, reviewFilter)).map(reviewTypeLabel))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
+  if (!types.includes(reviewType)) reviewType = '';
+  const typeSelect = el('reviewTypeSelect');
+  const typeOptions = '<option value="">全部类型</option>' + types.map(type => `<option value="${escapeHtml(type)}">${escapeHtml(type)}</option>`).join('');
+  if (typeSelect.dataset.options !== typeOptions) {
+    typeSelect.innerHTML = typeOptions;
+    typeSelect.dataset.options = typeOptions;
+  }
+  typeSelect.value = reviewType;
+  typeSelect.disabled = !types.length;
   const records = visibleInvoiceRecords();
   const unitsByRecord = new Map();
   state.units.forEach(unit => {
@@ -1587,6 +1655,7 @@ function renderInvoiceTable() {
   const existingIds = new Set(state.records.map(record => record.id));
   selectedRecords.forEach(id => { if (!existingIds.has(id)) selectedRecords.delete(id); });
   document.querySelectorAll('[data-filter]').forEach(button => {
+    if (button.dataset.filter === 'mileage') button.hidden = !mileageRecords.length;
     button.classList.toggle('active', button.dataset.filter === reviewFilter);
     button.setAttribute('aria-pressed', String(button.dataset.filter === reviewFilter));
   });
@@ -1602,13 +1671,15 @@ function renderInvoiceTable() {
     body.innerHTML = '<div class="collection-empty"><div class="empty-illustration"><span>票</span></div><strong>将 PDF 拖进窗口，开始整理</strong><p>也可以点击上方导入区域选择文件。</p></div>';
   } else if (!records.length) {
     body.innerHTML = '<div class="collection-empty"><strong>没有匹配的票据</strong><p>试试其他关键词或切换识别状态。</p><button id="resetReviewFilters" class="secondary-button" type="button">显示全部票据</button></div>';
-    el('resetReviewFilters').addEventListener('click', () => { reviewFilter = 'all'; el('reviewSearch').value = ''; renderInvoiceTable(); el('reviewSearch').focus(); });
+    el('resetReviewFilters').addEventListener('click', () => { reviewFilter = 'all'; reviewType = ''; el('reviewSearch').value = ''; renderInvoiceTable(); el('reviewSearch').focus(); });
   } else {
     body.innerHTML = records.map(record => {
       const units = unitsByRecord.get(record.id) || [];
       const first = units[0];
       const position = recordPositions.get(record.id);
       const attachment = isFinanceAttachment(record);
+      const trip = record.mileage;
+      const displayLabel = trip ? mileageDescription(record) : record.seller || '销售方待核对';
       const status = attachment ? '附件，不计金额' : record.status === 'review' ? '待核对' : record.confirmed ? '已人工核对' : '已识别，尚未人工核对';
       const statusLabel = attachment ? '附件' : record.status === 'review' ? '待核对' : record.confirmed ? '已核对' : '已识别';
       const statusClass = attachment ? 'attachment' : record.status === 'review' ? 'review' : record.confirmed ? 'confirmed' : 'recognized';
@@ -1617,7 +1688,7 @@ function renderInvoiceTable() {
       return `<div class="invoice-entry" role="listitem"><div class="invoice-sequence"><span class="position-marker" aria-label="第${position}条票据">${position}</span><span class="recognition-dot ${record.status === 'review' ? 'is-red' : 'is-green'}" role="img" aria-label="${status}" title="${status}"></span><button type="button" class="item-select" data-select-record="${record.id}" aria-label="选择第${position}条票据" aria-pressed="${selectedRecords.has(record.id)}" ${disabled}><img src="./vendor/icons/check2.svg" alt=""></button></div><article class="invoice-item ${selectedRecords.has(record.id) ? 'is-selected' : ''}" data-record-id="${record.id}" data-unit-id="${first?.id || ''}">
         
         <div class="invoice-item-pages">${thumbs || '<span class="no-page">暂无票面，请重试读取</span>'}</div>
-        <div class="invoice-item-info"><strong class="invoice-filename" title="${escapeHtml(record.source)}">${escapeHtml(record.source)}</strong><div class="invoice-facts"><span>${escapeHtml(record.date || '日期待核对')}</span></div><span class="invoice-company" title="${escapeHtml(record.seller)}">${escapeHtml(record.seller || '销售方待核对')}</span>${record.reviewReason ? `<p class="invoice-issue">${escapeHtml(record.reviewReason)}</p>` : ''}</div>
+        <div class="invoice-item-info"><strong class="invoice-filename" title="${escapeHtml(record.source)}">${escapeHtml(record.source)}</strong><div class="invoice-facts"><span>${escapeHtml(trip ? trip.kind === 'planned' ? '路线规划' : '已完成行程' : record.date || '日期待核对')}</span></div><span class="${trip ? 'trip-card-mileage' : 'invoice-company'}" title="${escapeHtml(displayLabel)}">${escapeHtml(displayLabel)}</span>${record.reviewReason ? `<p class="invoice-issue">${escapeHtml(record.reviewReason)}</p>` : ''}</div>
         <footer class="invoice-item-footer"><div class="invoice-item-amount">${record.included && Number.isFinite(record.amount) ? `¥ ${money.format(record.amount)}` : '<span>不计入金额</span>'}</div><span class="invoice-status is-${statusClass}" title="${status}">${statusLabel}</span><span class="invoice-category">${escapeHtml(record.category)}</span><div class="invoice-item-controls"><button class="row-action card-select" type="button" data-select-record="${record.id}" aria-pressed="${selectedRecords.has(record.id)}" aria-label="选择${escapeHtml(record.source)}" ${disabled}><svg class="card-action-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path class="selection-tick" d="m8 12 3 3 5-6"/></svg><span data-select-label>${selectedRecords.has(record.id) ? '已选' : '选择'}</span></button><button class="row-action invoice-replace" type="button" data-replace-record="${record.id}" aria-label="替换${escapeHtml(record.source)}整张发票" title="替换整张发票，保留当前位置，可撤销" ${disabled}><svg class="card-action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h15m-4-4 4 4-4 4M20 17H5m4-4-4 4 4 4"/></svg><span>替换</span></button>${!hasExportablePage(record) ? `<button class="row-action" data-retry="${record.fileId}" ${disabled}>重试读取</button><button class="row-action" data-remove-failed="${record.fileId}" ${disabled}>移除</button>` : ''}</div></footer>
       </article></div>`;
     }).join('');
@@ -1664,7 +1735,7 @@ function render() {
   const review = state.records.filter(record => matchesReviewFilter(record, 'review')).length;
   const attachments = state.records.filter(isFinanceAttachment).length;
   el('totalAmount').textContent = money.format(total);
-  el('invoiceCount').textContent = included.length;
+  el('invoiceCount').textContent = included.filter(record => !isMileageRecord(record)).length;
   el('reviewCount').textContent = review;
   el('attachmentCount').textContent = attachments;
   const hasPendingAmount = included.some(record => record.status === 'review');
@@ -1674,7 +1745,7 @@ function render() {
   el('reviewPendingButton').classList.toggle('has-pending', review > 0);
   el('reviewPendingButton').setAttribute('aria-label', review ? `${review} 条待核对，点击筛选` : '暂无待核对票据');
   el('exportButton').disabled = locked || !state.records.length;
-  el('financeButton').disabled = locked || !state.records.length;
+  el('financeButton').disabled = locked || !state.records.some(record => !isMileageRecord(record));
   el('clearBatchButton').disabled = locked || !state.files.length;
   el('mergeButton').disabled = locked || !state.records.length;
   dropZone.setAttribute('aria-disabled', String(locked));
@@ -1743,6 +1814,7 @@ function clearSelection() {
 function revealSelection() {
   if (isLocked()) return;
   reviewFilter = 'all';
+  reviewType = '';
   el('reviewSearch').value = '';
   el('searchToggleButton').classList.remove('has-query');
   renderInvoiceTable();
@@ -1759,6 +1831,13 @@ function deletionUsesFile(deletion, fileId) {
   return deletion.kind === 'batch' || deletion.kind === 'replace'
     ? deletion.replacementFileId === fileId || deletion.entries.some(item => item.unit.fileId === fileId)
     : deletion.unit?.fileId === fileId;
+}
+
+function hasMileageDuplicate(record, ignoredId = '') {
+  if (!isMileageRecord(record)) return false;
+  const hash = state.files.find(file => file.id === record.fileId)?.contentHash;
+  return Boolean(hash && state.records.some(other => other.id !== ignoredId && other.id !== record.id &&
+    isMileageRecord(other) && state.files.some(file => file.id === other.fileId && file.contentHash === hash)));
 }
 
 function deleteSelectedInvoices() {
@@ -1778,6 +1857,7 @@ function deleteSelectedInvoices() {
 function undoBatchDelete() {
   if (isLocked() || !['batch', 'replace'].includes(deletedPages.at(-1)?.kind)) return;
   const last = deletedPages.at(-1);
+  if (last.records.some(({record}) => hasMileageDuplicate(record, last.replacementId))) return toast('本批已有相同行程截图，请先移除重复项再撤销');
   const previewUnit = state.units.find(unit => unit.id === previewState.unitId);
   const restorePreview = el('previewDialog').open && last.kind === 'replace' && previewUnit?.recordId === last.replacementId;
   if (last.kind === 'replace') {
@@ -1837,16 +1917,21 @@ function renderDeleteNotice() {
 
 function matchesInvoiceSearch(record, query) {
   if (!query) return true;
-  if ([record.date, record.number, record.seller, record.buyer, record.buyerTaxId, record.source, record.category].some(value => String(value ?? '').toLocaleLowerCase().includes(query))) return true;
+  if ([record.date, record.number, record.seller, record.buyer, record.buyerTaxId, record.source, record.category, reviewTypeLabel(record)].some(value => String(value ?? '').toLocaleLowerCase().includes(query))) return true;
   if (!Number.isFinite(record.amount)) return false;
   const priceQuery = query.replace(/[¥￥元,，\s]/g, '');
   if (!/^-?\d+(?:\.\d*)?$/.test(priceQuery)) return false;
   return [String(record.amount), record.amount.toFixed(2), money.format(record.amount)].some(value => value.replace(/,/g, '').includes(priceQuery));
 }
 
+function reviewTypeLabel(record) {
+  if (isMileageRecord(record)) return record.mileage.kind === 'planned' ? '因公驾车 · 路线规划' : '因公驾车 · 已完成行程';
+  return isFinanceAttachment(record) ? '附件' : record.category || '其他';
+}
+
 function visibleInvoiceRecords() {
   const query = el('reviewSearch').value.trim().toLocaleLowerCase();
-  return state.records.filter(record => matchesReviewFilter(record, reviewFilter) && matchesInvoiceSearch(record, query));
+  return state.records.filter(record => matchesReviewFilter(record, reviewFilter) && (!reviewType || reviewTypeLabel(record) === reviewType) && matchesInvoiceSearch(record, query));
 }
 
 function selectInvoice(recordId, modifiers = {}) {
@@ -2201,6 +2286,7 @@ function undoPageDelete() {
   if (previewDirty) return toast('请先保存或重置核对修改，再撤销操作');
   if (['batch', 'replace'].includes(deletedPages.at(-1).kind)) return undoBatchDelete();
   const deletion = deletedPages[deletedPages.length - 1];
+  if (hasMileageDuplicate(deletion.record)) return toast('本批已有相同行程截图，请先移除重复项再撤销');
   let record = state.records.find(record => record.id === deletion.record.id);
   if (!record && Number.isFinite(deletion.record.amount)) {
     const keys = invoiceDedupKeys(deletion.record, deletion.unit.text || '');
@@ -2355,7 +2441,8 @@ function invoiceSortGroups() {
     const company = relevant.map(record => record.seller?.trim()).find(seller => seller && !/待核对|未识别|文件读取失败/.test(seller)) || '';
     const priced = [...new Map(relevant.filter(record => Number.isFinite(record.amount)).map(record => [record.id, record])).values()];
     const amount = priced.length ? priced.reduce((sum, record) => sum + Math.round(record.amount * 100), 0) / 100 : null;
-    groups.push({ members, date, company, amount, index });
+    const type = relevant.length ? reviewTypeLabel(relevant[0]) : '';
+    groups.push({ members, date, company, amount, type, index });
   });
   return groups;
 }
@@ -2364,7 +2451,8 @@ function getSortDefinition(mode) {
   const modes = {
     date: { field: 'date', descending: false }, 'date-desc': { field: 'date', descending: true },
     company: { field: 'company', descending: false }, 'company-desc': { field: 'company', descending: true },
-    amount: { field: 'amount', descending: false }, 'amount-desc': { field: 'amount', descending: true }
+    amount: { field: 'amount', descending: false }, 'amount-desc': { field: 'amount', descending: true },
+    type: { field: 'type', descending: false }
   };
   return modes[mode] || null;
 }
@@ -2550,6 +2638,13 @@ function renderPreviewDetails(record, unit) {
   el('previewCategory').value = record?.category || '其他';
   el('previewIncluded').value = String(Boolean(record?.included));
   el('previewForm').querySelectorAll('input, select').forEach(input => { input.disabled = isLocked(); input.removeAttribute('aria-invalid'); });
+  const trip = record?.mileage;
+  el('previewInvoiceFields').hidden = Boolean(trip);
+  el('previewMileageFields').hidden = !trip;
+  el('previewMileageConfirmation').hidden = trip?.kind !== 'planned';
+  el('previewMileageChoiceField').hidden = trip?.kind !== 'planned' || !trip.estimates.length;
+  el('previewReplacement').hidden = Boolean(trip);
+  el('previewEditButton').textContent = '确认并保存';
   el('previewEditButton').disabled = !record || isLocked();
   el('previewReplaceButton').disabled = !record || isLocked();
   const lastAction = deletedPages.at(-1);
@@ -2559,7 +2654,48 @@ function renderPreviewDetails(record, unit) {
   const index = units.findIndex(item => item.id === unit.id);
   el('previewSaveNext').disabled = isLocked() || !units.slice(index + 1).some(item => item.recordId !== record?.id);
   el('previewSaveHint').textContent = isLocked() ? '正在处理…' : '';
+  if (trip) {
+    el('previewMileageKm').value = trip.metres ? String(trip.metres / 1000) : '';
+    el('previewMileageVehicle').value = trip.vehicle;
+    el('previewMileageAccepted').checked = record.confirmed;
+    el('previewMileageChoices').innerHTML = '<option value="">选择候选或手动填写</option>' + trip.estimates.map(metres => `<option value="${metres / 1000}">${metres / 1000} 公里</option>`).join('');
+    el('previewPageHint').textContent = trip.kind === 'planned' ? '因公驾车 · 路线规划' : '因公驾车 · 已完成行程';
+    updateMileagePreview();
+  }
   previewDirty = false;
+}
+
+function updateMileagePreview() {
+  const unit = state.units.find(item => item.id === previewState.unitId);
+  const record = state.records.find(item => item.id === unit?.recordId);
+  if (!isMileageRecord(record)) return;
+  const planned = record.mileage.kind === 'planned';
+  const accepted = el('previewMileageAccepted').checked;
+  const cents = mileageCents(parseKilometres(el('previewMileageKm').value), el('previewMileageVehicle').value);
+  el('previewEditButton').textContent = planned && !accepted ? '保存为待核对' : '确认并保存';
+  el('previewDetails').innerHTML = `<div class="preview-amount"><span>里程补贴</span><strong>${cents === null ? '待计算' : `¥${money.format(cents / 100)}`}</strong><p>${planned && !accepted ? '预计金额 · 核对并保存后计入' : previewDirty ? '保存后更新合计' : record.included ? '已计入本批合计' : '保存后计入合计'}</p></div>`;
+  el('previewStatusHint').textContent = planned ? '对照原图选择一条路线，或填写核对后的里程。' : '里程或车型有误时，可在这里更正。';
+}
+
+function saveMileagePreview(record) {
+  if (isLocked()) return false;
+  const km = el('previewMileageKm');
+  const metres = parseKilometres(km.value);
+  const vehicle = el('previewMileageVehicle').value;
+  const reviewed = record.mileage.kind !== 'planned' || el('previewMileageAccepted').checked;
+  if ((km.value.trim() || reviewed) && metres === null) {
+    el('previewStatusHint').textContent = '请输入大于 0 的里程，最多三位小数。';
+    km.setAttribute('aria-invalid','true');
+    km.focus();
+    return false;
+  }
+  if (reviewed && mileageCents(metres, vehicle) === null) {
+    el('previewStatusHint').textContent = '请选择车型后再确认。';
+    el('previewMileageVehicle').focus();
+    return false;
+  }
+  Object.assign(record, mileageFields({...record.mileage, metres, vehicle}, reviewed));
+  return true;
 }
 
 function resetPreviewForm() {
@@ -2576,8 +2712,12 @@ function closePreview() {
 function savePreview(next) {
   const unit = state.units.find(item => item.id === previewState.unitId);
   const record = state.records.find(item => item.id === unit?.recordId);
-  const result = commitRecordChanges(record, readReviewValues('preview'));
-  if (!result.ok) return showReviewError('preview', result);
+  if (isMileageRecord(record)) {
+    if (!saveMileagePreview(record)) return;
+  } else {
+    const result = commitRecordChanges(record, readReviewValues('preview'));
+    if (!result.ok) return showReviewError('preview', result);
+  }
   previewDirty = false;
   render();
   renderPreviewDetails(record, unit);
@@ -2587,7 +2727,7 @@ function savePreview(next) {
     const nextUnit = units.slice(index + 1).find(item => item.recordId !== record.id);
     if (nextUnit) return openPreview(nextUnit.id);
   }
-  toast('已保存人工核对结果，合计已更新');
+  toast(isMileageRecord(record) && !record.included ? '已保存，核对前不计入补贴' : '已保存人工核对结果，合计已更新');
   tour?.advance('save','previewClose');
 }
 
@@ -2874,8 +3014,10 @@ async function copyTotalAmount() {
   } catch { toast('复制失败，请检查剪贴板权限'); }
 }
 
+function financeRecords() { return state.records.filter(record => !isMileageRecord(record)); }
+
 function ensureFinanceFields() {
-  for (const record of state.records) {
+  for (const record of financeRecords()) {
     if (!record.finance) record.finance = extractFinance(state.units.filter(unit => unit.recordId === record.id).map(unit => unit.text || '').join('\n'), record.amount);
   }
 }
@@ -2884,7 +3026,8 @@ function openFinance() {
   if (isLocked()) return;
   if (previewDirty) return toast('请先保存或重置票面修改');
   ensureFinanceFields();
-  financeRecordId = state.records.some(record => record.id === financeRecordId) ? financeRecordId : state.records[0]?.id || '';
+  const records = financeRecords();
+  financeRecordId = records.some(record => record.id === financeRecordId) ? financeRecordId : records[0]?.id || '';
   el('financeFilter').value = 'all';
   el('financeFilter').dataset.applied = 'all';
   setFinanceView(true);
@@ -2923,7 +3066,7 @@ function syncFinanceRoute() {
 
 function financeVisibleRecords(keepCurrent=true) {
   const filter=el('financeFilter').value;
-  return state.records.filter(record=>{
+  return financeRecords().filter(record=>{
     if(keepCurrent&&financeApiBusy&&record.id===financeRecordId)return true;
     const attachment=isFinanceAttachment(record);
     const result=verificationResult(record)?.result;
@@ -2996,7 +3139,8 @@ async function renderFinanceOriginal() {
 }
 
 function renderFinance() {
-  const totals = financialTotals(state.records, hasExportablePage);
+  const records = financeRecords();
+  const totals = financialTotals(records, hasExportablePage);
   el('financeCandidate').textContent = '¥'+money.format(totals.candidate/100);
   el('financeConfirmed').textContent = '¥'+money.format(totals.confirmed/100);
   el('financePending').textContent = totals.pending;
@@ -3009,12 +3153,12 @@ function renderFinance() {
   el('financeEmptyState').textContent=state.records.length?'此分类没有票据，请选择其他分类。':'添加文件或按 Ctrl+V 粘贴票据，开始财务审查。';
   el('closeFinanceButton').disabled=isLocked();
   el('financeAddButton').disabled=isLocked();el('financeFilter').disabled=!canInspectFinance();
-  el('financeExportButton').disabled=isLocked()||!state.records.length;
+  el('financeExportButton').disabled=isLocked()||!records.length;
   el('financeApiToolsButton').hidden=!window.invoiceDesktop?.verifyInvoice;
   el('financeApiToolsButton').disabled=isLocked();
   if(el('financeToolsDialog').open)renderFinanceBatchPlan();
   if(visible.length&&!visible.some(record=>record.id===financeRecordId)&&!financeDirty){financeRecordId=visible[0].id;loadFinanceForm();}
-  el('financeListCount').textContent = `显示 ${visible.length} / ${state.records.length} 条`;
+  el('financeListCount').textContent = `显示 ${visible.length} / ${records.length} 条`;
   const list = el('financeList');
   const focusedId = document.activeElement?.dataset?.financeRecord;
   list.innerHTML = visible.map(record => {
@@ -3055,7 +3199,7 @@ function loadFinanceForm({preservePreview=false}={}) {
   el('financeTaxSummary').innerHTML=`<span>税率 <b>${f.rates?.length?f.rates.join('% / ')+'%':f.exempt?'免税':'待核对'}</b></span><span>票面税额 <b>${Number.isFinite(f.tax)?'¥'+money.format(f.tax):'未识别'}</b></span>`;
   const result=verificationResult(record),api=apiVerification(record),attachment=isFinanceAttachment(record);
   const desktop=Boolean(window.invoiceDesktop?.verifyInvoice);
-  const plan=desktop&&!attachment&&!result?planVerification(state.records,[record]):null;
+  const plan=desktop&&!attachment&&!result?planVerification(financeRecords(),[record]):null;
   const hasOtherResult=Boolean(plan?.counts.handled);
   const statusLabel=({'01':'正常','02':'作废','03':'红冲'})[api?.receipt?.invoiceStatus];
   const returnedType=({'01':'增值税专用发票','02':'普通发票','03':'机动车销售统一发票','04':'二手车销售统一发票','05':'铁路电子客票','06':'航空电子客票'})[api?.receipt?.invoiceType];
@@ -3136,7 +3280,7 @@ function saveFinance() {
 }
 
 function renderFinanceBatchPlan(){
-  const {jobs,counts}=planVerification(state.records);
+  const {jobs,counts}=planVerification(financeRecords());
   el('financeBatchReady').textContent=jobs.length;
   el('financeBatchSkips').innerHTML=Object.entries(financeSkipLabels).map(([key,label])=>'<div><dt>'+label+'</dt><dd>'+counts[key]+'</dd></div>').join('');
   el('financeBatchLast').textContent=financeBatchLast;
@@ -3199,8 +3343,9 @@ async function saveApiConfiguration(event){
 async function runApiVerification(batch=false){
   if(isLocked()||financeDirty||previewDirty)return toast('请先保存或重置修改，等待当前处理结束');
   const desktop=window.invoiceDesktop;if(!desktop?.verifyInvoice||financeCacheState!=='ready'||!financeApiConfigured)return;
-  const selected=batch?state.records:state.records.filter(r=>r.id===financeRecordId);
-  const {jobs,counts,invalid,skipped}=planVerification(state.records,selected);
+  const records=financeRecords();
+  const selected=batch?records:records.filter(r=>r.id===financeRecordId);
+  const {jobs,counts,invalid,skipped}=planVerification(records,selected);
   if(!jobs.length){if(batch)renderFinanceBatchPlan();else if(invalid.size)toast(invalid.values().next().value);return;}
   financeApiBusy=true;
   if(batch)el('financeToolsDialog').close();
@@ -3353,12 +3498,12 @@ async function exportFinanceOriginal() {
 async function exportFinanceWorkbook() {
   if(isLocked()||financeDirty) {el('financeMessage').textContent='请先保存或重置修改';return;}
   const header=['批次序号','开票日期','报销金额（元）','合并 PDF 页码','票种','票号','购买方','购买方税号','销售方','价税合计','不含税金额','税率/征收率','票面税额','专票候选税额','财务确认抵扣额','审查状态','查验结果','备注','来源文件','查验来源','查验时间','查验说明','返回发票状态'];
-  const {entries}=buildExportIndex();
+  const entries=buildExportIndex().entries.filter(({record}) => !isMileageRecord(record));
   const financeEntries=entries.map(({record:r,index,attachment,amount,pdfPages})=>{
     const f=r.finance||{},a=financeAssessment(r,hasExportablePage(r)),v=verificationResult(r);
     return {attachment,row:[index+1,formatExportDate(r.date),amount,pdfPages,attachment?'辅助凭证':invoiceTypeLabels[f.type]||'待核对',r.number,r.buyer,r.buyerTaxId,r.seller,attachment?'':r.amount??'',attachment?'':f.net??'',attachment?'':f.rates?.length?f.rates.join('% / ')+'%':f.exempt?'免税':'',attachment?'':f.tax??'',a.candidate??'',attachment?'':a.confirmed,a.label,verificationLabel(r),r.financeReview?.key===financeKey(r)?r.financeReview.note:'',r.source,v?.source==='lemon'?'柠檬云 API':v?'人工登记':'',v?.checkedAt||'',v?.receipt?.message||'',({'01':'正常','02':'作废','03':'红冲'})[v?.receipt?.invoiceStatus]||'']};
   });
-  const totals=financialTotals(state.records,hasExportablePage);
+  const totals=financialTotals(financeRecords(),hasExportablePage);
   const totalRow=header.map(()=> '');
   totalRow[1]='报销合计';totalRow[2]=detailTotal(entries);
   totalRow[13]=(totals.candidate/100).toFixed(2);totalRow[14]=(totals.confirmed/100).toFixed(2);
@@ -3479,7 +3624,7 @@ function openBuyerCheck(kind, selectedOnly = false, recordId = '', formats = nul
   recoverBuyerFields(state.records, state.units);
   const records = recordId ? state.records.filter(record => record.id === recordId) : selectedOnly ? state.records.filter(record => selectedRecords.has(record.id)) : state.records;
   if (!records.length) return;
-  buyerCheckState = { kind, selectedOnly, records, formats, workbookSnapshot: kind === 'xlsx' || formats?.excel ? buildDetailSnapshot() : null };
+  buyerCheckState = { kind, selectedOnly, records:records.filter(record => !isMileageRecord(record)), formats, workbookSnapshot: kind === 'xlsx' || formats?.excel ? buildDetailSnapshot() : null };
   el('buyerCheckTitle').textContent = kind === 'check' ? '发票抬头检查' : '导出前 · 检查发票抬头';
   const exportButton = el('confirmBuyerExportButton');
   exportButton.hidden = kind === 'check';
@@ -3501,7 +3646,7 @@ function renderBuyerCheck() {
   el('buyerCheckSummary').textContent = `${buyerCheckState.records.length} 条票据 · ${names.size} 种抬头 · ${counted.length - pending.length} 条已单独核对 · ${pending.length} 条待核对`;
   el('buyerCheckNotice').textContent = names.size > 1 || taxIds.size > 1
     ? `已按购买方及税号分类；${pending.length ? '请分别核对报销归属。' : '本次抬头均已单独核对。'}`
-    : pending.length ? '已识别的购买方仍需单独确认，请对照原票核对。' : counted.length ? '本次购买方均已单独核对。' : '本次仅含附件或未计金额项目，抬头供参考。';
+    : pending.length ? '已识别的购买方仍需单独确认，请对照原票核对。' : counted.length ? '本次购买方均已单独核对。' : !buyerCheckState.records.length ? '本次没有需要检查抬头的发票。' : '本次仅含附件或未计金额项目，抬头供参考。';
   el('buyerCheckNotice').classList.toggle('has-issues', pending.length > 0 || names.size > 1 || taxIds.size > 1);
   const sectionNames = { issues: '需单独核对', recognized: '已识别购买方', reference: '附件及未计金额' };
   el('buyerCheckList').innerHTML = ['issues', 'recognized', 'reference'].map(section => {
@@ -3556,8 +3701,9 @@ function formatExportDate(date) {
 function buildDetailSnapshot() {
   const {entries,validPdf} = buildExportIndex();
   return {validPdf,header:detailColumns.map(([,label])=>label),entries:entries.map(({record,index,included,attachment,amount,pdfPages,countedAmount})=>({
-    attachment,countedAmount,ticketType:attachment ? '附件' : invoiceTypeLabels[record.finance?.type] || '票种待核对',
-    row:[index+1, formatExportDate(record.date), amount, pdfPages, record.category, record.seller||'', record.number||'', included?'是':'否', Number.isFinite(record.amount)?record.amount.toFixed(2):'', record.source, attachment?'附件':record.status==='ready'?record.confirmed?'已人工核对':'已识别':'待核对', record.buyer||'', record.buyerTaxId||'', attachment?'附件 · 不计金额':buyerReviewLabel(record)]
+    attachment,countedAmount,ticketType:isMileageRecord(record) ? '因公驾车' : attachment ? '附件' : invoiceTypeLabels[record.finance?.type] || '票种待核对',
+    mileageNote:isMileageRecord(record) ? `${record.mileage.kind === 'planned' ? '路线规划' : '已完成行程'} · ${mileageDescription(record)}` : '',
+    row:[index+1, formatExportDate(record.date), amount, pdfPages, record.category, record.seller||'', record.number||'', included?'是':'否', !isMileageRecord(record)&&Number.isFinite(record.amount)?record.amount.toFixed(2):'', record.source, attachment?'附件':record.status==='ready'?record.confirmed?'已人工核对':'已识别':'待核对', record.buyer||'', record.buyerTaxId||'', isMileageRecord(record) ? '—' : attachment?'附件 · 不计金额':buyerReviewLabel(record)]
   }))};
 }
 
@@ -3592,9 +3738,9 @@ function buildInvoiceWorkbook({header,entries,total,title,dateColumn,amountColum
 
 function reimbursementTable(entries) {
   const header = ['序号','部门/项目','一级科目','二级科目','票据类型','发票/收据金额','发票/收据开具时间','实际报销金额','备注','合并 PDF 页码','发票号码或凭证号'];
-  const submissionEntries = entries.map(({row,attachment,ticketType}) => {
+  const submissionEntries = entries.map(({row,attachment,ticketType,mileageNote}) => {
     const [position,date,amount,pdfPages,category,,number,included,faceAmount,source,status] = row;
-    const note = attachment ? source : [category, status === '待核对' ? status : '', included === '否' ? '未计入报销' : ''].filter(Boolean).join(' · ');
+    const note = attachment ? source : [mileageNote || category, status === '待核对' ? status : '', included === '否' ? '未计入报销' : ''].filter(Boolean).join(' · ');
     return {attachment,row:[position,'','','',ticketType,faceAmount,date,amount,note,pdfPages,number]};
   });
   const total = ['', '合计','','','','','',detailTotal(entries)];
@@ -3824,6 +3970,7 @@ function clearAll() {
   selectedRecords.clear(); selectionAnchor = '';
   clearLocalDraft();
   reviewFilter = 'all';
+  reviewType = '';
   el('reviewSearch').value = '';
   deletedPages.length = 0;
   state.files.forEach(item => item.pdfDoc?.destroy?.());
@@ -4006,7 +4153,7 @@ function renderImportActivity() {
   const title=a?.running?'正在识别文件':'识别结束';
   const summary=a ? ['已识别 '+a.recognized+' 条','待核对 '+a.review+' 条',a.attachments?'附件 '+a.attachments+' 条':'',a.duplicates?'去重 '+a.duplicates+' 张':'',a.failed?'读取失败 '+a.failed+' 个':''].filter(Boolean).join(' · ') : '';
   renderActivity('recognition',a,title,summary,a&&state.units.some(unit=>unit.fileId===a.latestId));
-  renderActivity('financeImport',a,title,summary,a&&state.records.some(record=>record.fileId===a.latestId));
+  renderActivity('financeImport',a,title,summary,a&&financeRecords().some(record=>record.fileId===a.latestId));
   if(a){el('progressWrap').hidden=true;el('financeProgress').hidden=true;}
 }
 
@@ -4034,7 +4181,7 @@ function toast(message) {
 
 async function prepareDesktopUpdate() {
   if(el('tourWorkspace').open)throw new Error('请先退出操作引导');
-  if (isLocked() || previewDirty || financeDirty || ['previewDialog','editDialog','buyerCheckDialog','detailsDialog','batchExportDialog','financeVerificationDialog','financeApiDialog','financeToolsDialog','featureGuideDialog','tourWorkspace','mileageDialog'].some(id => el(id).open)) {
+  if (isLocked() || previewDirty || financeDirty || ['previewDialog','editDialog','buyerCheckDialog','detailsDialog','batchExportDialog','financeVerificationDialog','financeApiDialog','financeToolsDialog','featureGuideDialog','tourWorkspace'].some(id => el(id).open)) {
     throw new Error('请先保存修改、关闭核对窗口，并等待识别或导出结束');
   }
   state.updating = true;
@@ -4091,7 +4238,4 @@ if(tourDemo){
 applyViewScale(viewScale, false);
 render();
 if(tourDemo)tour.start();
-else {
-  mileage = mountMileage(el);
-  restoreLocalDraft().then(()=>{syncFinanceRoute();if(!tourSeen()&&!el('mileageDialog').open)openTourWorkspace();});
-}
+else restoreLocalDraft().then(()=>{syncFinanceRoute();if(!tourSeen())openTourWorkspace();});
