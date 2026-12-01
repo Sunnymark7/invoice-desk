@@ -8,6 +8,7 @@ import { auditInvoices } from './audit-plugin.js?v=20261129-lemon';
 import { makeWorkbook, zip } from './workbook.js?v=20261130-v045';
 import { createTour, tourSeen, markTourSeen } from './tour.js?v=20261130-v047';
 import { createTourFiles } from './tour-demo.js?v=20261130-v047';
+import { mountMileage } from './mileage-ui.js?v=20261201-v048';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = './vendor/pdf.worker.min.mjs';
 
@@ -45,7 +46,7 @@ let previewRecordScope = null;
 let replacementTargetId = '';
 let detailSnapshot = null;
 let detailsSubmissionView = false;
-let tour;
+let tour, mileage;
 let importActivity = null, verificationActivity = null;
 const detailSelection = new Set();
 let buyerCheckState = null;
@@ -138,7 +139,11 @@ el('previewBuyerCheckButton').addEventListener('click', () => {
   if (recordId) openBuyerCheck('check', false, recordId);
 });
 let fileDragDepth = 0;
-function setWindowFileHover(active) { el('windowDropHint').hidden = !active; }
+function setWindowFileHover(active) { el('windowDropHint').hidden = !active || el('mileageDialog').open; }
+function importDroppedFiles(files) {
+  if (el('mileageDialog').open) return mileage?.addFiles(files);
+  return addFiles(files);
+}
 function isFileDrag(event) { return [...(event.dataTransfer?.types || [])].includes('Files'); }
 document.addEventListener('dragenter', event => {
   if (!isFileDrag(event) || window.invoiceDesktop?.nativeDrops) return;
@@ -156,11 +161,11 @@ document.addEventListener('dragleave', event => {
 document.addEventListener('drop', event => {
   if (!isFileDrag(event) || window.invoiceDesktop?.nativeDrops) return;
   event.preventDefault(); fileDragDepth = 0; setWindowFileHover(false);
-  addFiles(event.dataTransfer.files);
+  importDroppedFiles(event.dataTransfer.files);
 });
 window.addEventListener('blur', () => { fileDragDepth = 0; setWindowFileHover(false); });
 if (window.invoiceDesktop?.onFilesDropped) {
-  window.invoiceDesktop.onFilesDropped(files => addFiles(files), setWindowFileHover,
+  window.invoiceDesktop.onFilesDropped(importDroppedFiles, setWindowFileHover,
     error => toast(`拖入文件失败：${error.message || error}`)).catch(error => {
       console.warn('native file drop', error);
       toast('窗口拖入暂不可用，可点击导入区域选择文件');
@@ -655,6 +660,7 @@ function handleFilePaste(event) {
   const files=clipboardFiles(event.clipboardData);
   if(!files.length)return;
   event.preventDefault();
+  if(el('mileageDialog').open)return mileage?.addFiles(files);
   if(el('previewDialog').open||el('editDialog').open||el('detailsDialog').open||el('buyerCheckDialog').open||el('financeVerificationDialog').open)return toast('请先关闭当前核对窗口，再粘贴新票据');
   return addFiles(files);
 }
@@ -4028,7 +4034,7 @@ function toast(message) {
 
 async function prepareDesktopUpdate() {
   if(el('tourWorkspace').open)throw new Error('请先退出操作引导');
-  if (isLocked() || previewDirty || financeDirty || ['previewDialog','editDialog','buyerCheckDialog','detailsDialog','batchExportDialog','financeVerificationDialog','financeApiDialog','financeToolsDialog','featureGuideDialog','tourWorkspace'].some(id => el(id).open)) {
+  if (isLocked() || previewDirty || financeDirty || ['previewDialog','editDialog','buyerCheckDialog','detailsDialog','batchExportDialog','financeVerificationDialog','financeApiDialog','financeToolsDialog','featureGuideDialog','tourWorkspace','mileageDialog'].some(id => el(id).open)) {
     throw new Error('请先保存修改、关闭核对窗口，并等待识别或导出结束');
   }
   state.updating = true;
@@ -4085,4 +4091,7 @@ if(tourDemo){
 applyViewScale(viewScale, false);
 render();
 if(tourDemo)tour.start();
-else restoreLocalDraft().then(()=>{syncFinanceRoute();if(!tourSeen())openTourWorkspace();});
+else {
+  mileage = mountMileage(el);
+  restoreLocalDraft().then(()=>{syncFinanceRoute();if(!tourSeen()&&!el('mileageDialog').open)openTourWorkspace();});
+}

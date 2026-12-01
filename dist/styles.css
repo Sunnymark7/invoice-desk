@@ -1631,3 +1631,39 @@ button.tour-target:not(:disabled):not(.invoice-page-preview),select.tour-target:
 .feature-demo p{margin:0;font-size:.875rem}
 .feature-demo button{flex:none}
 @media(max-width:520px){.feature-demo{align-items:flex-start;flex-direction:column}}
+
+.mileage-entry{margin-top:20px;min-height:44px}
+.tour-demo #mileageHome,.tour-demo #mileageBatch{display:none}
+.mileage-dialog,.mileage-preview{width:min(900px,calc(100vw - 32px));max-width:none;max-height:calc(100dvh - 32px);box-sizing:border-box;padding:0;overflow:hidden;border:1px solid #cce1d7;border-radius:18px;background:#fff;color:var(--ink);box-shadow:0 18px 60px #112e2840}
+.mileage-dialog[open],.mileage-preview[open]{display:flex;flex-direction:column}
+.mileage-dialog::backdrop,.mileage-preview::backdrop{background:#102b26a0}
+.mileage-header,.mileage-toolbar,.mileage-summary{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:16px 22px;flex:none}
+.mileage-header{border-bottom:1px solid #e3ece8}
+.mileage-header h2,.mileage-header p{margin:0}
+.mileage-header p{margin-top:4px;color:#476358}
+.mileage-dialog button,.mileage-preview button,.mileage-dialog input,.mileage-dialog select{min-height:44px}
+.mileage-header button{min-width:44px}
+.mileage-toolbar{flex-wrap:wrap;padding-bottom:8px}
+.mileage-vehicle{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.mileage-dialog select,.mileage-dialog input{border:1px solid #cdded6;border-radius:8px;background:white;color:#274a3c;padding:6px 9px;font:inherit}
+.mileage-dialog input[aria-invalid=true]{border-color:#9e5030}
+.mileage-status{margin:0;padding:9px 22px;min-height:2.5rem;color:#385a4b;overflow-wrap:anywhere}
+.mileage-progress{padding:0 22px}
+.mileage-progress progress{width:100%;accent-color:#14865e}
+.mileage-content,.mileage-preview>div{min-height:0;overflow:auto;padding:0 22px 14px}
+.mileage-empty{padding:24px 16px;margin:0;border:1px dashed #cdded6;border-radius:10px;color:#385a4b;text-align:center}
+.mileage-table{width:100%;border-collapse:collapse;text-align:left}
+.mileage-table th{position:sticky;top:0;background:#eef5f1;color:#335246;z-index:1;font-size:.85rem}
+.mileage-table th,.mileage-table td{padding:8px;border-bottom:1px solid #e3ece8}
+.mileage-table td:first-child{min-width:115px;overflow-wrap:anywhere}
+.mileage-table td small{display:block;margin-top:3px;color:#386351}
+.mileage-table tr[data-state=review] small{color:#8a4526}
+.mileage-table input{width:100%;min-width:80px;max-width:120px;box-sizing:border-box}
+.mileage-table button,.mileage-amount{white-space:nowrap}
+.mileage-summary{justify-content:flex-end;flex-wrap:wrap;gap:8px 24px;background:#ebf5f0;color:#234a38}
+.mileage-summary #mileageUnpriced{margin-right:auto;font-size:.825rem;color:#71471f}
+.mileage-summary span{margin-right:6px;font-size:.875rem}
+.mileage-summary strong,.mileage-amount{font-variant-numeric:tabular-nums;font-weight:700}
+#mileageTotal{font-size:1.25rem}
+.mileage-preview{width:min(820px,calc(100vw - 32px));background:#f4f8f6}
+.mileage-preview img{display:block;width:min(100%,640px);height:auto;margin:12px auto 0}
