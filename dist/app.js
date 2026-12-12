@@ -50,7 +50,7 @@ let detailSnapshot = null;
 let detailsSubmissionView = false;
 let tour, mileageScanner;
 let importActivity = null, verificationActivity = null;
-const batchNoticeDuration = 15000;
+const batchNoticeDuration = 8000;
 let importNoticeTimer, deleteNoticeTimer, visibleDeletion;
 const detailSelection = new Set();
 let buyerCheckState = null;

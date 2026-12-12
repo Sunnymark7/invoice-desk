@@ -26,20 +26,22 @@ test('the first file is listed and previewable while the second is still being r
     assert.match(app.node('invoiceBody').innerHTML,/data-unit-preview=.*first\.pdf/);
     assert.equal(app.node('recognitionLatest').hidden,false);
     assert.equal(app.node('mergeButton').disabled,true);
-    t.mock.timers.tick(15000);
+    t.mock.timers.tick(16000);
     assert.equal(app.node('recognitionActivity').hidden,false);
   }finally{resume();await importing;}
   assert.equal(app.node('recognitionMeter').value,2);
   assert.equal(app.node('recognitionActivity').hidden,false);
   assert.equal(app.node('mergeButton').disabled,false);
   assert.equal(app.run('state.records.map(r=>r.source).join()'),'first.pdf,second.pdf');
-  t.mock.timers.tick(14999);
+  t.mock.timers.tick(7999);
   assert.equal(app.node('recognitionActivity').hidden,false);
+  assert.equal(app.node('financeImportActivity').hidden,false);
   t.mock.timers.tick(1);
   assert.equal(app.node('recognitionActivity').hidden,true);
+  assert.equal(app.node('financeImportActivity').hidden,true);
 });
 
-test('each deletion gets 15 seconds and hiding its notice preserves undo history', async t => {
+test('each deletion gets 8 seconds and hiding its notice preserves undo history', async t => {
   t.mock.timers.enable({apis:['setTimeout']});
   const app = loadApp(); t.after(app.cleanup);
   app.context.processFile = (item, index, total) => app.context.processPdfBytes(item, new Uint8Array([1]), index, total,
@@ -50,7 +52,9 @@ test('each deletion gets 15 seconds and hiding its notice preserves undo history
   t.mock.timers.tick(1000);
   app.run('deletePage(state.units[0].id)');
   assert.equal(app.node('undoEmptyDeleteToast').hidden,false);
-  t.mock.timers.tick(14999);
+  t.mock.timers.tick(7000);
+  assert.equal(app.node('recognitionActivity').hidden,true);
+  t.mock.timers.tick(999);
   assert.equal(app.node('undoEmptyDeleteToast').hidden,false);
   t.mock.timers.tick(1);
   assert.equal(app.node('undoEmptyDeleteToast').hidden,true);
