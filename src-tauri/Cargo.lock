@@ -1819,9 +1819,10 @@ dependencies = [
 
 [[package]]
 name = "invoice-desk"
-version = "0.4.9"
+version = "0.4.10"
 dependencies = [
  "base64 0.22.1",
+ "flate2",
  "reqwest",
  "rustls",
  "serde",

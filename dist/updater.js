@@ -54,9 +54,13 @@ export async function mountUpdater(doc, desktop) {
       status.textContent = '正在下载并验证更新包…';
       await desktop.installUpdate(pending.version, event => {
         if (event.phase === 'installing') { progress.value = 100; status.textContent = '校验完成，正在启动安装程序…'; }
-        else {
+        else if (event.phase === 'rebuilding') status.textContent = '正在还原并验证安装包…';
+        else if (event.phase === 'full') {
+          progress.removeAttribute('value');
+          status.textContent = '正在获取完整安装包…';
+        } else {
           if (event.total > 0) progress.value = Math.min(99, Math.floor(event.downloaded / event.total * 100));
-          status.textContent = `正在下载更新 · ${(event.downloaded / 1024 / 1024).toFixed(1)} MB`;
+          status.textContent = `正在下载${event.phase === 'delta' ? '差分更新' : '完整安装包'} · ${(event.downloaded / 1024 / 1024).toFixed(1)} MB`;
         }
       });
       status.textContent = '更新安装程序已启动';

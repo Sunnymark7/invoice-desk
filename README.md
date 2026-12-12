@@ -2,7 +2,7 @@
   <img src="dist/assets/yuansi-brand.png" width="420" alt="Ysneuro 元思科技">
   <h1>票据台 · Ysneuro</h1>
   <p>把零散票据整理成一份可核对、可追溯的报销材料。</p>
-  <p><a href="https://sunnymark7.github.io/invoice-desk/">打开网页版</a> · <a href="https://github.com/Sunnymark7/invoice-desk/releases/tag/v0.4.9">下载 Windows 版</a> · <a href="docs/known-issues.md">已知问题</a></p>
+  <p><a href="https://sunnymark7.github.io/invoice-desk/">打开网页版</a> · <a href="https://github.com/Sunnymark7/invoice-desk/releases/tag/v0.4.10">下载 Windows 版</a> · <a href="docs/known-issues.md">已知问题</a></p>
 </div>
 
 票据在本机解析，支持 **PDF、OFD、JPG、PNG、WebP**。浏览器打开即可使用，也提供 Windows 桌面版。当前发布者标识为 **Ysneuro**。
@@ -76,11 +76,11 @@ Windows 桌面版支持 **柠檬云 API 查验**。新版财务审查在顶部�
 
 ## Windows 下载与更新
 
-首次安装可在网页版右上角或 [Windows v0.4.9](https://github.com/Sunnymark7/invoice-desk/releases/tag/v0.4.9) 下载安装包。已安装支持自动更新的版本时，启动后会检查已签名的新版。
+首次安装可在网页版右上角或 [Windows v0.4.10](https://github.com/Sunnymark7/invoice-desk/releases/tag/v0.4.10) 下载安装包。已安装支持自动更新的版本时，启动后会检查已签名的新版。
 
 - 每次启动桌面版都会检查更新；没有更新时右上角只显示版本号，有更新则弹窗提示。正在核对票据时，提示会等核对窗口关闭后再出现。
 - 安装器使用 Ysneuro Logo，软件图标保持原样。首次安装优先选择可用的本机 D 盘：`D:\Ysneuro\InvoiceDesk`；没有可用 D 盘时使用当前用户的默认目录。升级保留原安装路径，也可手动选择。
-- 展示更新说明、下载进度，并校验更新包签名。
+- 从 v0.4.10 起，若新版本提供匹配当前程序的差分包，桌面端优先下载差分包，在本机还原完整安装器并用 Tauri 验签。缺少补丁、版本不符、还原或校验失败时自动改用完整包。更早的客户端首次升级仍需全量下载。
 - 安装前先保存完整本机批次；未保存的修改、正在识别或导出、草稿保存失败都会阻止安装。
 - 安装时程序会退出并重新打开。0.2.0 没有更新功能，需要先手动安装支持更新的版本。
 
@@ -88,7 +88,11 @@ Windows 桌面版支持 **柠檬云 API 查验**。新版财务审查在顶部�
 
 ## 数据与当前边界
 
-发票识别在本机运行。扫描件使用站内 PP-OCRv4 模型，失败时尝试本地中文 Tesseract；首次加载 OCR 资源约 41 MB。
+发票识别在本机运行。连续图片和多页扫描 PDF 会按设备可用的逻辑核心数和内存分为 1–4 路处理。导入时可点开已完成的页面预览，整份文件完成后再合并同票、去重和汇总。扫描件仍需人工核对。
+
+财务审查可按「未计入报销」「金额待补」筛选，点「核对报销信息」查看或补录。使用左右方向键切换票据，Ctrl+S 保存当前审查，Ctrl+Enter 保存并下一张。附件单列，不发起查验。
+
+扫描件使用站内 PP-OCRv4 模型，失败时尝试本地中文 Tesseract；首次加载 OCR 资源约 41 MB。
 
 原文件、人工修改和顺序自动保存到当前浏览器或桌面端的本机草稿中。网页与桌面端不自动同步；清除浏览器数据可能移除草稿，重要批次请及时导出。
 
@@ -119,10 +123,10 @@ npm run desktop     # 桌面开发模式
 
 ```powershell
 npm run desktop:build
-node scripts/prepare-update.mjs <生成的安装包绝对路径>
+node scripts/prepare-update.mjs <安装包路径> <更新说明路径> <上版版本号> <上版invoice-desk.exe路径>
 ```
 
-安装包位于默认的 `src-tauri/target/release/bundle/nsis/`；设置 `CARGO_TARGET_DIR` 时以实际输出为准。准备脚本在忽略的 `delivery/update-版本号/` 生成 EXE、`.sig`、`latest.json` 和 `SHA256.txt`，不自动上传。
+安装包位于默认的 `src-tauri/target/release/bundle/nsis/`；设置 `CARGO_TARGET_DIR` 时以实际输出为准。准备脚本在忽略的 `delivery/update-版本号/` 生成 EXE、`.sig`、`latest.json` 和 `SHA256.txt`，不自动上传。最后两个参数同时提供时，脚本会从上一版运行程序生成并回放校验差分包。补丁小于完整安装包的 90% 时，会额外生成 .delta 文件并写入更新清单。请保留各版打包时对应的运行程序供下次生成差分使用。
 
 私钥须保存在仓库外并安全备份，后续版本沿用同一密钥。源码、文档在 `main`，网页由 GitHub Actions 发布到 Pages；安装包和更新清单通过 Releases 分发。不将用户发票、草稿或签名私钥上传到仓库。
 

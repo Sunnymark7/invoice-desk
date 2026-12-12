@@ -40,6 +40,54 @@ test('changing the active ticket resets the details scroll, not refreshing the s
  app.context.stepFinance(1);assert.equal(scroll.scrollTop,0);assert.equal(details.open,false);
 });
 
+test('save and next respects the current filter and validation; shortcuts preserve form editing',async t=>{
+ const app=loadApp();t.after(app.cleanup);
+ const a=await importSynthetic(app,'a','11111111111111111111');
+ const b=await importSynthetic(app,'b','22222222222222222222');
+ const c=await importSynthetic(app,'c','33333333333333333333');
+ a.finance.type=c.finance.type='ordinary';b.finance.type='special';
+ app.run('renderFinanceOriginal=()=>{}');app.context.openFinance();
+ app.node('financeFilter').value='ordinary';app.node('financeFilter').handlers.change();
+ app.node('financeDecision').value='no';
+ app.node('financeSaveNext').handlers.click();
+ assert.equal(app.run('financeRecordId'),a.id);
+ assert.match(app.node('financeMessage').textContent,/原因/);
+ app.node('financeNote').value='测试原因';
+ const handle=app.context.handleFinanceShortcut;
+ handle({key:'Enter',ctrlKey:true,preventDefault(){}});
+ assert.equal(a.financeReview.note,'测试原因');
+ assert.equal(app.run('financeRecordId'),c.id);
+ assert.equal(app.node('financeSaveNext').disabled,true);
+ handle({key:'ArrowLeft',target:{closest(){return true;}}});
+ assert.equal(app.run('financeRecordId'),c.id);
+ handle({key:'ArrowLeft',preventDefault(){}});
+ assert.equal(app.run('financeRecordId'),a.id);
+ app.node('financeNote').value='修改原因';
+ handle({key:'s',ctrlKey:true,preventDefault(){}});
+ assert.equal(a.financeReview.note,'修改原因');
+ assert.equal(app.run('financeRecordId'),a.id);
+});
+
+test('financial preview keeps the same rendering across receipt refreshes and hides stale tickets',async t=>{
+ const app=loadApp();t.after(app.cleanup);
+ await importSynthetic(app,'a','11111111111111111111');await importSynthetic(app,'b','22222222222222222222');
+ const queue=[];let renders=0;
+ app.context.requestAnimationFrame=fn=>queue.push(fn);
+ app.context.renderPdfPageToCanvas=async()=>{renders++;};
+ app.run("state.activeView='finance';financeRecordId=state.records[0].id");
+ const first=app.context.renderFinanceOriginal();
+ assert.equal(app.node('financeCanvas').hidden,true);
+ queue.shift()();await first;
+ await app.context.renderFinanceOriginal();assert.equal(renders,1);
+ assert.equal(app.node('financeCanvas').hidden,false);
+ app.run('financeRecordId=state.records[1].id');
+ const second=app.context.renderFinanceOriginal();
+ assert.equal(app.node('financeCanvas').hidden,true);
+ queue.shift()();await second;
+ assert.equal(app.node('financeCanvas').hidden,false);
+ assert.equal(renders,2);
+});
+
 test('single invoice export copies only retained pages of the chosen invoice without changing totals',async t=>{
  const app=loadApp();t.after(app.cleanup);const a=await importSynthetic(app,'a','11111111111111111111','10');await importSynthetic(app,'b','22222222222222222222','20');
  app.run('financeRecordId=state.records[0].id;state.units.push({...state.units[0],id:"page2",page:2});');
@@ -96,4 +144,13 @@ test('official task includes minimum fields, validates dates, and rejects uncert
  assert.equal(captchaCandidate({text:'A B 3 4',confidence:95},''),'AB34');
  assert.throws(()=>captchaCandidate({text:'AB34',confidence:95},'请输入红色文字'));
  assert.throws(()=>captchaCandidate({text:'AB34',confidence:30},''));
+});
+
+test('excluded amounts and missing amounts can be reviewed separately from attachments', t => {
+ const app=loadApp(); t.after(app.cleanup);
+ app.run("state.records=[{id:'missing',included:false,status:'review',amount:null},{id:'receipt',included:false,status:'review',amount:23},{id:'counted',included:true,status:'ready',amount:36},{id:'support',included:false,status:'attachment',amount:null}]");
+ app.node('financeFilter').value='excluded';
+ assert.equal(app.run("financeVisibleRecords().map(r=>r.id).join()"),'missing,receipt');
+ app.node('financeFilter').value='missingAmount';
+ assert.equal(app.run("financeVisibleRecords().map(r=>r.id).join()"),'missing');
 });

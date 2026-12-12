@@ -18,6 +18,65 @@ test('route estimates keep candidates separate, and ambiguous OCR or speeds do n
   assert.deepEqual(parseMileageText('33.9 km', true), {kind:'actual', metres:33900});
 });
 
+test('a missing trip distance cannot be supplied by a map scale or a speed', () => {
+  for (const source of ['高德地图 20公里\n导航里程 驾驶时长 再次导航',
+    '20公里\n01:01:00 50 km/h 105km/h\n导航里程 驾驶时长 再次导航',
+    '导航里程 80 公里／小时', '导航里程 80 千米 / 时', '导航里程 80公里每小时', '时速 80 公里\n导航里程']) {
+    assert.deepEqual(parseMileageText(source), {kind:'review', metres:null}, source);
+  }
+  assert.deepEqual(parseMileageText('80 公里 / 小时', true), {kind:'review', metres:null});
+  assert.deepEqual(parseMileageText('比例尺 5公里\n51公里 80公里/小时\n开始导航'),
+    {kind:'planned', metres:51000, estimates:[51000]});
+});
+
+test('batch vehicle changes follow the visible trips and invalidate only changed confirmations', async t => {
+  const app = loadApp(); t.after(app.cleanup);
+  const {run, node, context} = app;
+  for (const [id, kind, metres] of [['A','planned',51000], ['B','planned',20000], ['C','actual',12000]]) {
+    const file = {id, file:{name:id+'.jpg'}, kind:'image'};
+    context.file = file;
+    run('state.files.push(file)');
+    await context.processPdfBytes(file, new Uint8Array([1]), 0, 1, [''], undefined, [], {kind, metres});
+    const record = run('state.records.at(-1)');
+    node('previewMileageKm').value = String(metres / 1000);
+    node('previewMileageVehicle').value = 'electric';
+    node('previewMileageAccepted').checked = true;
+    assert.equal(context.saveMileagePreview(record), true);
+  }
+  const changeVehicle = value => node('mileageBatchVehicle').handlers.change({target:{value}});
+  const [a, b, c] = run('state.records');
+  run("reviewFilter = 'mileage'; reviewType = '因公驾车 · 路线规划'; renderInvoiceTable()");
+  assert.equal(node('mileageDistance').textContent, '71 公里');
+  node('reviewSearch').value = 'A.jpg';
+  run('renderInvoiceTable()');
+  assert.equal(node('mileageTotal').textContent, '¥25.50');
+  changeVehicle('electric');
+  assert.equal(a.confirmed, true);
+  changeVehicle('fuel');
+  assert.equal(a.mileage.vehicle, 'fuel');
+  assert.equal(a.confirmed, false);
+  assert.equal(a.included, false);
+  assert.equal(a.status, 'review');
+  assert.equal(node('mileagePending').textContent, '1 条待核对或选车型');
+  assert.equal(node('mileageTotal').textContent, '¥0.00');
+  assert.equal(run('buildDetailSnapshot().entries[0].row[2]'), '');
+  assert.equal(run('totalAmount(countedRecords())'), 16);
+  assert.equal(b.confirmed, true);
+  assert.equal(b.mileage.vehicle, 'electric');
+  node('reviewSearch').value = '';
+  changeVehicle('fuel');
+  assert.equal(c.mileage.vehicle, 'electric');
+  assert.equal(c.confirmed, true);
+  run("reviewType = ''");
+  changeVehicle('fuel');
+  assert.equal(c.confirmed, false);
+  assert.equal(c.amount, 12);
+  assert.equal(run('totalAmount(countedRecords())'), 12);
+  node('reviewSearch').value = 'missing';
+  run('renderInvoiceTable()');
+  assert.equal(node('mileageBatchVehicle').disabled, true);
+});
+
 test('mixed batches count a route plan only once it has a reviewed distance and vehicle', async t => {
   const app = loadApp(); t.after(app.cleanup);
   await importSynthetic(app, 'invoice', '00000000123456789012', '10.00');

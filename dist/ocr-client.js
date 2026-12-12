@@ -4,16 +4,20 @@ export function createScanReader() {
     worker?.terminate();worker=null;
     if(pending){pending.reject(new Error('扫描识别已停止'));pending=null;}
   }
-  async function recognizeScan(canvas, {invoiceTitle = true} = {}) {
+  async function recognizeScan(canvas, {invoiceTitle = true, opaqueCrop = false} = {}) {
     if(pending)throw new Error('已有扫描页正在识别');
     if(!worker){
       worker=new Worker(new URL('./vendor/paddle/worker.js?v=20261125-finance',import.meta.url),{type:'module'});
       worker.onmessage=({data})=>{if(pending?.id!==data.id)return;const job=pending;pending=null;data.error?job.reject(new Error(data.error)):job.resolve(data.text);};
-      worker.onerror=()=>{releaseScanWorker();};
+      const current = worker;
+      worker.onmessageerror=worker.onerror=()=>{if(worker===current)releaseScanWorker();};
     }
     const scale=Math.min(1,1600/Math.max(canvas.width,canvas.height));
-    const image=new OffscreenCanvas(Math.round(canvas.width*scale),Math.round(canvas.height*scale));
-    const ctx=image.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,image.width,image.height);ctx.drawImage(canvas,0,0,image.width,image.height);
+    const image=opaqueCrop && scale===1 ? canvas : new OffscreenCanvas(Math.round(canvas.width*scale),Math.round(canvas.height*scale));
+    const ctx=image.getContext('2d',{willReadFrequently:true});
+    if(image!==canvas){
+      ctx.fillStyle='#fff';ctx.fillRect(0,0,image.width,image.height);ctx.drawImage(canvas,0,0,image.width,image.height);
+    }
     const pixels=ctx.getImageData(0,0,image.width,image.height).data;
     const payload={id:++sequence,pixels:pixels.buffer,width:image.width,height:image.height};
     const transfers=[pixels.buffer];
@@ -23,7 +27,11 @@ export function createScanReader() {
       const bytes=t.getImageData(0,0,title.width,title.height).data;
       Object.assign(payload,{titlePixels:bytes.buffer,titleWidth:title.width,titleHeight:title.height});transfers.push(bytes.buffer);
     }
-    return new Promise((resolve,reject)=>{pending={resolve,reject,id:sequence};worker.postMessage(payload,transfers);});
+    return new Promise((resolve,reject)=>{
+      pending={resolve,reject,id:sequence};
+      try { worker.postMessage(payload,transfers); }
+      catch (error) { pending=null;releaseScanWorker();reject(error); }
+    });
   }
   return {recognizeScan, releaseScanWorker};
 }

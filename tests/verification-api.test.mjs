@@ -26,6 +26,55 @@ test('empty or failed service data cannot claim authenticity, and labels retain 
  for(const status of ['uncertain','service_error','notfound']){r.apiReceipt=receipt(r,status);assert.equal(apiVerification(r).result,status);assert.doesNotMatch(verificationLabel(r),/信息一致|假票/);}
  r.number='00000000000000000001';assert.equal(apiVerification(r),null);
 });
+
+test('receipt comparison covers tax, net and ticket type even when gross is identical',()=>{
+ const r=record();r.apiReceipt=receipt(r);r.apiReceipt.invoiceType='02';
+ Object.assign(r.apiReceipt.fields,{net:'101.00',tax:'12.00'});
+ assert.equal(apiVerification(r).result,'inconsistent');
+ assert.deepEqual(apiVerification(r).differences,[
+   {label:'不含税金额',local:100,remote:'101.00'},
+   {label:'票面税额',local:13,remote:'12.00'},
+   {label:'发票类型',local:'增值税专用发票',remote:'普通发票'}
+ ]);
+ r.finance.type='ordinary';r.finance.tax=12;r.finance.net=101;
+ assert.equal(apiVerification(r).result,'consistent');
+ r.apiReceipt.fields.tax='模糊';
+ assert.equal(apiVerification(r).result,'retrieved');
+ r.apiReceipt.fields.tax=0;
+ assert.equal(apiVerification(r).result,'inconsistent');
+ assert.equal(planVerification([r]).jobs.length,0);
+});
+
+test('manual follow-up retains a failed API receipt, never resubmits and cannot erase a conflict',async t=>{
+ const app=loadApp();t.after(app.cleanup);
+ const r=await importSynthetic(app,'a','12345678901234567890','113.00');
+ r.finance=record().finance;
+ const original=receipt(r,'service_error');r.apiReceipt=original;
+ app.run('financeRecordId=state.records[0].id');
+ app.context.loadFinanceForm();assert.equal(app.node('financeRecordVerification').disabled,false);
+ app.context.openVerificationResult();assert.equal(app.node('financeVerified').value,'unchecked');
+ app.node('financeVerified').value='consistent';app.node('financeOfficialChecked').checked=true;
+ app.context.saveVerificationResult();
+ assert.match(verificationLabel(r),/人工记录/);
+ assert.equal(r.apiReceipt,original);
+ assert.equal(planVerification([r]).jobs.length,0);
+ assert.match(app.node('financeApiReturned').innerHTML,/查验未完成/);
+ await app.context.exportFinanceWorkbook();
+ const workbook=await app.context.download.blob.text();
+ assert.match(workbook,/人工记录/);assert.match(workbook,/查验未完成/);
+ app.context.openVerificationResult();app.node('financeVerified').value='unchecked';app.context.saveVerificationResult();
+ assert.equal(r.verification,null);assert.equal(r.apiReceipt,original);
+ assert.equal(planVerification([r]).jobs.length,0);
+ r.apiReceipt=receipt(r);r.apiReceipt.fields.tax='10.00';
+ app.context.loadFinanceForm();app.context.openVerificationResult();
+ app.node('financeVerified').value='consistent';app.node('financeOfficialChecked').checked=true;
+ app.context.saveVerificationResult();
+ assert.match(verificationLabel(r),/异常/);
+ assert.match(app.node('financeManualResult').textContent,/人工记录/);
+ assert.match(app.node('financeApiDifferences').innerHTML,/票面税额/);
+ assert.equal(financeAssessment(r).kind,'review');
+ assert.equal(planVerification([r]).jobs.length,0);
+});
 test('attachments have a dedicated filter and do not accumulate invoice missing-field warnings',async t=>{
  const app=loadApp();t.after(app.cleanup);const r=await importSynthetic(app,'a','12345678901234567890','113.00');
  const attachment={id:'attachment',status:'attachment',category:'附件',source:'行程校验单.pdf',included:false,finance:{type:'other'}};
@@ -66,6 +115,8 @@ test('first receipt is visible and selectable before the second verification ret
  const secondReady=new Promise(resolve=>{startedSecond=resolve;});
  const secondResult=new Promise(resolve=>{releaseSecond=resolve;});
  const saved=[];
+ const timeouts=[],originalTimeout=app.context.setTimeout;
+ app.context.setTimeout=(callback,ms)=>ms===8000?timeouts.push(callback):originalTimeout(callback,ms);
  app.context.window.invoiceDesktop={verificationConfigured:async()=>true,cachedVerifications:async()=>saved,verifyInvoice:async request=>{
    if(request.number===first.number){const result=receipt(first);saved.push(result);return result;}
    startedSecond();
@@ -75,6 +126,7 @@ test('first receipt is visible and selectable before the second verification ret
  const run=app.context.runApiVerification(true);
  try{
    await secondReady;
+   assert.equal(timeouts.length,0);
    assert.equal(app.node('verificationMeter').value,1);
    assert.match(app.node('financeList').innerHTML,/信息一致/);
    assert.match(app.node('financeList').innerHTML,/查验中/);
@@ -86,6 +138,10 @@ test('first receipt is visible and selectable before the second verification ret
  }finally{releaseSecond(receipt(second));await run;}
  assert.equal(app.node('verificationMeter').value,2);
  assert.equal(app.node('verificationActivity').hidden,false);
+ assert.equal(timeouts.length,1);
+ timeouts[0]();
+ assert.equal(app.node('verificationActivity').hidden,true);
+ assert.equal(apiVerification(first).result,'consistent');
  assert.equal(app.run('isLocked()'),false);
 });
 

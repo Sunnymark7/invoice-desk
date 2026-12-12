@@ -57,9 +57,11 @@ export function verificationKey(record) {
 
 export function verificationResult(record) {
   const api=apiVerification(record);
-  if(api) return api;
   const result=record.verification;
-  return result?.key===verificationKey(record) && ['consistent','inconsistent','notfound'].includes(result.result) ? result : null;
+  const manual=result?.key===verificationKey(record) && ['consistent','inconsistent','notfound'].includes(result.result) ? result : null;
+  // An official check can resolve a failed request, but cannot hide contradictory evidence.
+  if (!manual || ['inconsistent','notfound'].includes(api?.result)) return api;
+  return manual;
 }
 
 export function migrateVerification(record) {
@@ -111,24 +113,38 @@ export function planVerification(records, selected=records){
   return {jobs,counts,invalid,skipped:selected.length-jobs.length};
 }
 
+const receiptTypes = {'01':'special','02':'ordinary','03':'other','04':'other','05':'rail','06':'air'};
+const receiptLabels = {'03':'机动车销售统一发票','04':'二手车销售统一发票'};
+
 export function apiVerification(r){
   const a=r?.apiReceipt;if(!a||a.identity!==apiIdentity(r)||isFinanceAttachment(r))return null;
   let result=a.status;
+  const type=receiptTypes[a.invoiceType];
+  const typeLabel=receiptLabels[a.invoiceType] || invoiceTypeLabels[type];
   const differences=[];
   if(result==='retrieved'){
-    const f=a.fields||{},norm=s=>String(s||'').normalize('NFKC').replace(/\s/g,'');
-    const amount=s=>/^-?\d+(?:\.\d{1,2})?$/.test(String(s))?Math.round(Number(s)*100):null;
+    const f=a.fields||{},norm=s=>String(s??'').normalize('NFKC').replace(/\s/g,'');
+    const amount=s=>/^-?\d+(?:\.\d{1,2})?$/.test(norm(s))?cents(Number(norm(s))):null;
     const compare=(key,label,local,mismatch)=>{if(mismatch)differences.push({label,local,remote:f[key]});};
     const gross=amount(f.gross);
     compare('number','发票号码',r.number,f.number&&norm(f.number)!==norm(r.number));
     compare('code','发票代码',r.finance?.code,f.code&&String(r.number).trim().length===8&&norm(f.code)!==norm(r.finance?.code));
-    compare('gross','价税合计',r.amount,gross!==null&&gross!==Math.round(r.amount*100));
+    compare('gross','价税合计',r.amount,gross!==null&&Number.isFinite(r.amount)&&gross!==cents(r.amount));
+    let unreadable = false;
+    for(const [key,label] of [['net','不含税金额'],['tax','票面税额']]){
+      const local=r.finance?.[key],remote=amount(f[key]);
+      if (norm(f[key]) && remote===null) unreadable=true;
+      compare(key,label,local,Number.isFinite(local)&&remote!==null&&remote!==cents(local));
+    }
+    const localType=r.finance?.type;
+    if(type && localType && localType!=='unknown' && localType!==type)
+      differences.push({label:'发票类型',local:invoiceTypeLabels[localType],remote:typeLabel});
     for(const [key,label] of [['buyer','购买方'],['buyerTaxId','购买方税号'],['seller','销售方']])compare(key,label,r[key],f[key]&&r[key]&&norm(f[key])!==norm(r[key]));
     compare('date','开票日期',r.date,f.date&&String(f.date).slice(0,10).replace(/\D/g,'')!==String(r.date).replace(/\D/g,''));
-    result=['02','03'].includes(a.invoiceStatus)||differences.length?'inconsistent':f.number&&gross!==null&&Number.isFinite(r.amount)?'consistent':'retrieved';
+    result=['02','03'].includes(a.invoiceStatus)||differences.length?'inconsistent':!unreadable&&f.number&&gross!==null&&Number.isFinite(r.amount)?'consistent':'retrieved';
   }
   const checkedAt=new Date(a.checkedAt*1000);
-  return {result,source:'lemon',checkedAt:Number.isFinite(+checkedAt)?checkedAt.toISOString():'',receipt:a,differences};
+  return {result,source:'lemon',checkedAt:Number.isFinite(+checkedAt)?checkedAt.toISOString():'',receipt:a,typeLabel,differences};
 }
 
 export function financeAssessment(record, exportable = true) {

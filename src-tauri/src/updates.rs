@@ -1,3 +1,4 @@
+mod delta;
 use std::sync::{atomic::{AtomicBool, Ordering}, Mutex};
 use tauri::{ipc::Channel, AppHandle, State};
 use tauri_plugin_updater::{Update, UpdaterExt};
@@ -49,10 +50,16 @@ pub async fn install_update(state: State<'_, Updates>, version: String, on_progr
     let update = state.pending.lock().map_err(|_| "更新状态不可用")?.clone().ok_or("请先检查更新")?;
     if update.version != version { return Err("更新版本已变化，请重新检查".into()); }
     let mut downloaded = 0;
-    let bytes = update.download(|size, total| {
-        downloaded += size as u64;
-        let _ = on_progress.send(Progress { downloaded, total, phase: "downloading" });
-    }, || {}).await.map_err(|_| "下载或签名校验失败，原版本已保留，可重试")?;
+    let bytes = if let Some(bytes) = delta::try_download(&update, &on_progress).await {
+        downloaded = bytes.len() as u64;
+        bytes
+    } else {
+        let _ = on_progress.send(Progress { downloaded: 0, total: None, phase: "full" });
+        update.download(|size, total| {
+            downloaded += size as u64;
+            let _ = on_progress.send(Progress { downloaded, total, phase: "downloading" });
+        }, || {}).await.map_err(|_| "下载或签名校验失败，原版本已保留，可重试")?
+    };
     let _ = on_progress.send(Progress { downloaded, total: Some(downloaded), phase: "installing" });
     update.install(bytes).map_err(|_| "安装未完成，原版本或恢复副本已保留，请重试")?;
     Ok(())

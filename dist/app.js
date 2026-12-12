@@ -1,15 +1,15 @@
 import * as pdfjsLib from './vendor/pdf.min.mjs';
 import { getDocument as getOfdDocument } from './vendor/ofdjs.js';
 import { loadDraft, saveDraft, deleteDraft } from './draft-store.js?v=20261128-conflict';
-import { extractFinance, financeKey, invoiceTypeLabels, financeAssessment, financeNeedsReview, financialTotals, verificationLabel, verificationKey, verificationResult, migrateVerification, financeOriginalFile, isFinanceAttachment, apiIdentity, apiVerification, planVerification } from './finance.js?v=20261130-finance';
-import { recognizeScan, releaseScanWorker } from './ocr-client.js?v=20261125-finance-final';
+import { extractFinance, financeKey, invoiceTypeLabels, financeAssessment, financeNeedsReview, financialTotals, verificationLabel, verificationKey, verificationResult, migrateVerification, financeOriginalFile, isFinanceAttachment, apiIdentity, apiVerification, planVerification } from './finance.js?v=20261213-v0410';
+import { createScanReader } from './ocr-client.js?v=20261213-v0410';
 import { clipboardFiles, isTextPasteTarget } from './import-clipboard.js?v=20261125-finance-page';
-import { auditInvoices } from './audit-plugin.js?v=20261129-lemon';
+import { auditInvoices } from './audit-plugin.js?v=20261213-v0410';
 import { makeWorkbook, zip } from './workbook.js?v=20261130-v045';
 import { createTour, tourSeen, markTourSeen } from './tour.js?v=20261130-v047';
 import { createTourFiles } from './tour-demo.js?v=20261130-v047';
-import { createMileageScanner } from './mileage-scan.js?v=20261202-mileage-batch';
-import { hasMileageLabel, isMileageRecord, mileageCents, mileageFields, parseKilometres, parseMileageText } from './mileage.js?v=20261202-mileage-batch';
+import { createMileageScanner } from './mileage-scan.js?v=20261213-v0410';
+import { hasMileageLabel, isMileageRecord, mileageCents, mileageFields, parseKilometres, parseMileageText } from './mileage.js?v=20261213-v0410';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = './vendor/pdf.worker.min.mjs';
 
@@ -48,7 +48,7 @@ let previewRecordScope = null;
 let replacementTargetId = '';
 let detailSnapshot = null;
 let detailsSubmissionView = false;
-let tour, mileageScanner;
+let tour;
 let importActivity = null, verificationActivity = null;
 const batchNoticeDuration = 8000;
 let importNoticeTimer, deleteNoticeTimer, visibleDeletion;
@@ -133,10 +133,14 @@ el('mileageBatchVehicle').addEventListener('change', event => {
   const vehicle = event.target.value;
   event.target.value = '';
   if (isLocked() || !vehicle) return;
-  for (const record of state.records.filter(isMileageRecord)) {
-    Object.assign(record, mileageFields({...record.mileage, vehicle}, record.confirmed));
+  const changes = visibleInvoiceRecords().filter(record => isMileageRecord(record) && record.mileage.vehicle !== vehicle);
+  if (!changes.length) return;
+  const recheck = changes.filter(record => record.mileage.kind === 'planned' && record.confirmed).length;
+  for (const record of changes) {
+    Object.assign(record, mileageFields({...record.mileage, vehicle}, false));
   }
   render();
+  if (recheck) toast(`${recheck} 条路线规划已更换车型，请重新核对后计入补贴`);
 });
 fileInput.addEventListener('change', () => addFiles(fileInput.files));
 ['replacementInput', 'previewReplacementInput'].forEach(id => el(id).addEventListener('change', event => {
@@ -301,7 +305,7 @@ el('deleteSelectedButton').addEventListener('click', deleteSelectedInvoices);
 el('undoEmptyDeleteButton').addEventListener('click', undoPageDelete);
 el('dismissDeleteNoticeButton').addEventListener('click', dismissDeleteNotice);
 el('dismissUndoEmptyToastButton').addEventListener('click', dismissDeleteNotice);
-document.addEventListener('keydown', event => { if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z' && !event.target?.closest?.('input,select,textarea,dialog') && deletedPages.length) { event.preventDefault(); undoPageDelete(); } });
+document.addEventListener('keydown', event => { if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z' && state.activeView !== 'finance' && !document.querySelector('dialog[open]') && !event.target?.closest?.('input,select,textarea,dialog') && deletedPages.length) { event.preventDefault(); undoPageDelete(); } });
 el('addMoreButton').addEventListener('click',chooseInvoices);
 el('continueImportButton').addEventListener('click',chooseInvoices);
 el('reviewPendingButton').addEventListener('click', focusPendingReviews);
@@ -387,6 +391,14 @@ el('saveEdit').addEventListener('click', saveEdit);
 el('financeButton').addEventListener('click', openFinance);
 el('closeFinanceButton').addEventListener('click', closeFinance);
 window.addEventListener('hashchange', syncFinanceRoute);
+el('financePreviewButton').addEventListener('click', () => {
+  if (financeDirty) { el('financeMessage').textContent = '请先保存或重置财务修改'; return; }
+  if (isLocked()) return;
+  const unit = state.units.find(unit => unit.id === financePreviewState.unitId && unit.recordId === financeRecordId)
+    || state.units.find(unit => unit.recordId === financeRecordId);
+  if (unit) void openPreview(unit.id);
+  else openEdit(financeRecordId);
+});
 el('financeFilter').addEventListener('change', () => {
   if(financeDirty||!canInspectFinance()){el('financeFilter').value=el('financeFilter').dataset.applied || 'all';el('financeMessage').textContent='请先保存或重置修改，等待处理结束后切换分类';return;}
   el('financeFilter').dataset.applied=el('financeFilter').value;
@@ -406,12 +418,17 @@ el('financeForm').addEventListener('change', () => { financeDirty = true; el('fi
 el('financeDecision').addEventListener('change',updateFinanceDecisionFields);
 el('financeAddNote').addEventListener('click',()=>{financeNoteOpen=true;updateFinanceDecisionFields();el('financeNote').focus();});
 el('financeForm').addEventListener('submit', event => { event.preventDefault(); saveFinance(); });
+el('financeSaveNext').addEventListener('click', () => saveFinance(true));
+document.addEventListener('keydown', handleFinanceShortcut);
+if (typeof ResizeObserver !== 'undefined') {
+  // Progress panels opening or closing can resize the stage without a window resize.
+  new ResizeObserver(() => {
+    clearTimeout(financePreviewState.refitTimer);
+    if (state.activeView === 'finance') financePreviewState.refitTimer = setTimeout(renderFinanceOriginal, 120);
+  }).observe(el('financeStage'));
+}
 el('financeResetButton').addEventListener('click', loadFinanceForm);
 el('financeExportButton').addEventListener('click', exportFinanceWorkbook);
-el('financePreviewButton').addEventListener('click', () => {
-  if (financeDirty || isLocked()) { el('financeMessage').textContent = '请先保存或重置修改'; return; }
-  openEdit(financeRecordId);
-});
 el('financeRetryButton').addEventListener('click', retryRecordRecognition);
 el('financeCopyButton').addEventListener('click', copyVerificationFields);
 el('financeOfficialLink').addEventListener('click',openOfficialVerification);
@@ -429,13 +446,13 @@ el('financeApiToolsButton').addEventListener('click',()=>{
 el('financeToolsClose').addEventListener('click',()=>el('financeToolsDialog').close());
 el('recognitionDismiss').addEventListener('click', dismissImportNotice);
 el('financeImportDismiss').addEventListener('click', dismissImportNotice);
-el('verificationDismiss').addEventListener('click',()=>{if(!verificationActivity?.running){verificationActivity=null;renderVerificationActivity();}});
+el('verificationDismiss').addEventListener('click',dismissVerificationNotice);
 el('recognitionLatest').addEventListener('click',()=>{
-  const unit=state.units.find(unit=>unit.fileId===importActivity?.latestId);
+  const unit=state.units.find(unit=>unit.fileId===importActivity?.latestId && (!importActivity.latestPage || importActivity.latestPage===unit.page));
   if(unit)void openPreview(unit.id);
 });
 el('financeImportLatest').addEventListener('click',()=>{
-  const record=financeRecords().find(record=>record.fileId===importActivity?.latestId);
+  const record=financeRecords().find(record=>record.fileId===importActivity?.latestId && (!importActivity.latestPage || record.page===importActivity.latestPage));
   if(record)inspectFinanceResult(record.id);
 });
 el('verificationLatest').addEventListener('click',()=>inspectFinanceResult(verificationActivity?.latestId));
@@ -535,7 +552,7 @@ el('previewDialog').addEventListener('close', () => {
   canvasTasks.delete(canvas);
   previewStage.classList.remove('is-loading');
   previewStage.setAttribute('aria-busy', 'false');
-  if(state.activeView==='finance'){renderFinance();loadFinanceForm();el('financePreviewButton').focus({preventScroll:true});return;}
+  if(state.activeView==='finance'){renderFinance();loadFinanceForm();if (!el('financeForm').hidden) el('financePreviewButton').focus({preventScroll:true});return;}
   const focusTarget = state.records.length
     ? document.querySelector(`[data-unit-preview="${previewState.unitId}"]`) || document.querySelector(`[data-filter="${reviewFilter}"]`) || el('continueImportButton')
     : dropZone;
@@ -588,10 +605,6 @@ setupPreviewWheelNavigation(previewStage.closest('.preview-viewer'));
 setupPanZoom(el('editPreviewStage'), el('editPreviewCanvas'), editPreviewState, el('editZoomReset'));
 setupPanZoom(el('financeStage'), el('financeCanvas'), financePreviewState, el('financeZoomReset'));
 document.addEventListener('keydown', event => {
-  if(state.activeView==='finance' && !el('previewDialog').open && !el('financeVerificationDialog').open && !event.target?.closest?.('input, select, textarea, [contenteditable], button')) {
-    if(event.key==='ArrowLeft'){event.preventDefault();stepFinance(-1);return;}
-    if(event.key==='ArrowRight'){event.preventDefault();stepFinance(1);return;}
-  }
   if (!el('previewDialog').open) return;
   if (event.target?.closest?.('input, select, textarea')) return;
   if (event.key === 'ArrowLeft') { event.preventDefault(); stepPreview(-1); }
@@ -628,14 +641,26 @@ async function addFiles(fileList, sampleTexts = null) {
   renderVerificationActivity();
   render();
 
+  const imageParallel = sampleTexts ? 1 : scanConcurrency();
+  let preparedImages = [];
   for (const [index, item] of items.entries()) {
+    importActivity.pageDone = importActivity.pageTotal = importActivity.parallel = 0;
     item.status = '识别中';
-    setProgress(true, 0, '读取 · ' + item.file.name);
+    const fileProgress = Math.round(index / items.length * 88);
+    setProgress(true, fileProgress, '读取 · ' + item.file.name);
     try {
       if(sampleTexts){
         item.kind='pdf';
         await processPdfBytes(item,new Uint8Array(await item.file.arrayBuffer()),index,items.length,sampleTexts.get(item.file));
-      }else await processFile(item, index, items.length);
+      } else {
+        if (!preparedImages.length && imageParallel > 1) preparedImages = await prepareImageGroup(items, index, imageParallel);
+        if (preparedImages.length > 1) {
+          importActivity.parallel = preparedImages.length;
+          setProgress(true, fileProgress, `识别 ${item.file.name} · ${preparedImages.length} 路并行`);
+        }
+        // Commit in input order, never in the order that the recognizers finish.
+        await processFile(item, index, items.length, state, preparedImages.shift());
+      }
       item.processed = true;
       const reviewPages = state.records.filter(record => record.fileId === item.id && record.status === 'review').length;
       item.status = `${reviewPages ? `待核对 ${reviewPages} 页` : '已完成'}${item.duplicatePages ? ` · 去重 ${item.duplicatePages}` : ''}`;
@@ -648,6 +673,7 @@ async function addFiles(fileList, sampleTexts = null) {
     }
     const retained = state.records.filter(record => record.fileId === item.id);
     importActivity.done++;
+    importActivity.pageTotal = 0;
     importActivity.review += retained.filter(record => matchesReviewFilter(record,'review')).length;
     importActivity.recognized += retained.filter(record => record.status === 'ready' && !isFinanceAttachment(record)).length;
     importActivity.attachments += retained.filter(isFinanceAttachment).length;
@@ -786,10 +812,39 @@ async function replaceInvoice(recordId, file) {
   } else toast(failureMessage);
 }
 
-async function processFile(item, fileIndex, fileCount, batch = state) {
+async function readImportFile(item) {
   const bytes = new Uint8Array(await withTimeout(item.file.arrayBuffer(), 20000, '读取原文件超时'));
   item.contentHash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(byte => byte.toString(16).padStart(2,'0')).join('');
-  const existing = batch.files.find(candidate => candidate !== item && candidate.processed && candidate.contentHash === item.contentHash && batch.units.some(unit => unit.fileId === candidate.id));
+  return {bytes, kind:detectRealFileKind(bytes, item.file)};
+}
+
+function matchingFile(item, batch) {
+  return batch.files.find(candidate => candidate !== item && candidate.processed && candidate.contentHash === item.contentHash && batch.units.some(unit => unit.fileId === candidate.id));
+}
+
+async function prepareImageGroup(items, start, limit) {
+  const group = [];
+  for (const item of items.slice(start, start + limit)) {
+    if (item.file.size > 16 * 1024 * 1024 || !(/\.(jpe?g|png|webp)$/i.test(item.file.name) || item.file.type.startsWith('image/'))) break;
+    group.push(item);
+  }
+  if (group.length < 2) return [];
+  const sources = await Promise.all(group.map(item => readImportFile(item).catch(error => ({error}))));
+  // A mislabelled PDF/OFD must have sole use of the same bounded scanner pool.
+  if (sources.some(source => source.kind && source.kind !== 'image')) return sources;
+  const hashes = new Set();
+  return sources.map((source, lane) => {
+    const item = group[lane];
+    if (source.error || hashes.has(item.contentHash) || matchingFile(item, state)) return source;
+    hashes.add(item.contentHash);
+    return prepareImage(item, null, lane).then(image => ({kind:'image', image}), error => ({error}));
+  });
+}
+
+async function processFile(item, fileIndex, fileCount, batch = state, prepared = null) {
+  const source = await (prepared || readImportFile(item));
+  if (source.error) throw source.error;
+  const existing = matchingFile(item, batch);
   if (existing) {
     item.pages = existing.pages;
     item.kind = existing.kind;
@@ -798,17 +853,35 @@ async function processFile(item, fileIndex, fileCount, batch = state) {
     batch.duplicatePages += item.duplicatePages;
     return;
   }
-  const kind = detectRealFileKind(bytes, item.file);
+  const {kind, bytes} = source;
   item.kind = kind;
-  if (kind === 'image') return processImageFile(item, bytes, fileIndex, fileCount, batch);
+  if (kind === 'image') return processImageFile(item, bytes, fileIndex, fileCount, batch, source.image);
   if (kind === 'ofd') return processOfdFile(item, bytes, fileIndex, fileCount, batch);
   if (kind !== 'pdf') throw new Error('Unsupported file format');
   return processPdfBytes(item, bytes, fileIndex, fileCount, null, batch);
 }
 
-async function processPdfBytes(item, bytes, fileIndex, fileCount, providedTexts = null, batch = state, providedFallbackTexts = [], mileage = null) {
-  item.pdfBytes = bytes;
-  const loadingTask = pdfjsLib.getDocument({
+// PDF.js retains the worker for the lifetime of each previewable document.
+// Explicit ownership lets many open files use one worker without closing their neighbours.
+let pdfWorker = null;
+async function openLocalPdf(bytes, timeoutMessage) {
+  if ((!pdfWorker || pdfWorker.destroyed) && pdfjsLib.PDFWorker) {
+    let worker;
+    try {
+      worker = new pdfjsLib.PDFWorker();
+      await withTimeout(worker.promise, 10000, 'PDF 引擎初始化超时');
+      pdfWorker = worker;
+      worker.port?.addEventListener?.('error', () => {
+        if (pdfWorker === worker) pdfWorker = null;
+        worker.destroy();
+      }, { once:true });
+    } catch {
+      worker?.destroy();
+      pdfWorker = null; // Fall back to PDF.js's built-in worker creation.
+    }
+  }
+  const task = pdfjsLib.getDocument({
+    worker: pdfWorker,
     data: bytes.slice(),
     cMapUrl: new URL('./vendor/cmaps/', import.meta.url).href,
     cMapPacked: true,
@@ -816,7 +889,23 @@ async function processPdfBytes(item, bytes, fileIndex, fileCount, providedTexts 
     wasmUrl: new URL('./vendor/wasm/', import.meta.url).href,
     useSystemFonts: true
   });
-  const pdf = await withTimeout(loadingTask.promise, 20000, '读取文件超时', () => loadingTask.destroy());
+  try { return await withTimeout(task.promise, 20000, timeoutMessage); }
+  catch (error) {
+    Promise.resolve(task.destroy?.()).catch(() => {});
+    throw error;
+  }
+}
+
+function releasePdfDocuments(files) {
+  const worker = pdfWorker;
+  pdfWorker = null;
+  const closing = files.map(async item => item.pdfDoc?.destroy?.());
+  Promise.allSettled(closing).then(() => worker?.destroy());
+}
+
+async function processPdfBytes(item, bytes, fileIndex, fileCount, providedTexts = null, batch = state, providedFallbackTexts = [], mileage = null) {
+  item.pdfBytes = bytes;
+  const pdf = await openLocalPdf(bytes, '读取文件超时');
   item.pdfDoc = pdf;
   item.pages = pdf.numPages;
   const pageTexts = [];
@@ -834,15 +923,54 @@ async function processPdfBytes(item, bytes, fileIndex, fileCount, providedTexts 
     batch.units.push({ id:crypto.randomUUID(), fileId:item.id, recordId:record.id, page:1, source:item.file.name, text:'', importOrder:batch.files.indexOf(item) * 1000000 });
     return;
   }
-  for (let pageNo = 1; pageNo <= pdf.numPages; pageNo++) {
+  const parallel = providedTexts ? 1 : Math.min(pdf.numPages, scanConcurrency());
+  let nextPage = 0, completed = 0;
+  // A page may be part of a multi-page invoice. Show it read-only until the
+  // complete document can be grouped and deduplicated, without adding it twice.
+  const streaming = !providedTexts && pdf.numPages > 1 && batch === state && state.busy && importActivity?.running;
+  const previews = new Map();
+  let lastPaint = 0;
+  function showCompletedPage(page) {
+    const i = page - 1;
+    const text = [pageTexts[i], pageOcrTexts[i]].filter(Boolean).join('\n');
+    const [record] = parsePages([pageTexts[i] || ''], item.file.name, item.id, [], [pageIssues[i]], [pageOcrTexts[i]]);
+    if (!record) return;
+    Object.assign(record, {page, pages:[page], provisional:true, included:false});
+    const unit = { id:crypto.randomUUID(), fileId:item.id, page, source:item.file.name, recordId:record.id, text,
+      importOrder:batch.files.indexOf(item) * 1000000 + i };
+    previews.set(page, {record, unit});
+    if (Date.now() - lastPaint < 250 || completed === pdf.numPages) return;
+    lastPaint = Date.now();
+    removePreviews();
+    for (const n of [...previews.keys()].sort((a,b)=>a-b)) {
+      batch.records.push(previews.get(n).record);
+      batch.units.push(previews.get(n).unit);
+    }
+    importActivity.latestId = item.id;
+    importActivity.latestPage = page;
+    importActivity.latest = '第 ' + page + ' 页 · 整份识别后合并计费';
+    render(false);
+  }
+  function removePreviews() {
+    if (!previews.size) return;
+    batch.records = batch.records.filter(record => record.fileId !== item.id);
+    batch.units = batch.units.filter(unit => unit.fileId !== item.id);
+  }
+  function reportPages() {
+    if (providedTexts) return;
+    if (importActivity?.running) Object.assign(importActivity, {pageDone:completed, pageTotal:pdf.numPages, parallel});
+    const pct = Math.round(((fileIndex + completed / pdf.numPages) / fileCount) * 88);
+    setProgress(true, pct, `${item.file.name} · 已完成 ${completed}/${pdf.numPages} 页${parallel > 1 ? ' · ' + parallel + ' 路并行' : ''}`);
+  }
+  async function readPage(pageNo, lane) {
+    let page;
     try {
-      const page = await withTimeout(pdf.getPage(pageNo), 15000, `读取第 ${pageNo} 页超时`);
+      page = await withTimeout(pdf.getPage(pageNo), 15000, `读取第 ${pageNo} 页超时`);
       const content = providedTexts ? null : await withTimeout(page.getTextContent(), 15000, `读取第 ${pageNo} 页文字超时`);
-      let text = providedTexts?.[pageNo - 1] ?? (content ? textInReadingOrder(content.items, page.getViewport({ scale: 1 })) : '');
-      const pct = Math.round(((fileIndex + (pageNo / pdf.numPages)) / fileCount) * 88);
-      setProgress(true, pct, `识别 ${item.file.name} · 第 ${pageNo}/${pdf.numPages} 页`);
+      const text = providedTexts?.[pageNo - 1] ?? (content ? textInReadingOrder(content.items, page.getViewport({ scale: 1 })) : '');
+      pageTexts[pageNo - 1] = text;
       if (!providedTexts && needsOcrRecognition(text)) {
-        const ocrText = await ocrPage(page, pct, `${item.file.name} · 第 ${pageNo}/${pdf.numPages} 页`).catch(error => {
+        const ocrText = await ocrPage(page, null, `${item.file.name} · 第 ${pageNo}/${pdf.numPages} 页`, lane).catch(error => {
           pageIssues[pageNo - 1] = /超时/.test(error.message) ? '识别超时，已继续处理后续页面' : '文字识别失败，已保留原始票面';
           return '';
         });
@@ -852,18 +980,34 @@ async function processPdfBytes(item, bytes, fileIndex, fileCount, providedTexts 
         item.skippedPages += 1;
         batch.skippedPages += 1;
         pageIssues[pageNo - 1] ||= '未识别出票据信息，请对照原图补录';
-        pageTexts.push(text);
-        continue;
+        return;
       }
       item.recognizedPages += 1;
-      pageTexts.push(text);
     } catch (error) {
       console.warn('page needs review', item.file.name, pageNo, error);
       item.skippedPages += 1;
       batch.skippedPages += 1;
-      pageTexts.push('');
+      pageTexts[pageNo - 1] = '';
       pageIssues[pageNo - 1] = '此页读取或识别超时，请预览后手动补录';
+    } finally {
+      page?.cleanup?.();
+      completed++;
+      if (streaming) {
+        try { showCompletedPage(pageNo); } catch (error) { console.warn('Page preview unavailable', error); }
+      }
+      reportPages();
     }
+  }
+  reportPages();
+  // Workers pull another page only after releasing their previous bitmap.
+  // Results are stored by source page and deduplicated once, in document order.
+  try {
+    await Promise.all(Array.from({length:parallel}, async (_, lane) => {
+      while (nextPage < pdf.numPages) await readPage(++nextPage, lane);
+    }));
+  } finally {
+    removePreviews();
+    if (streaming) importActivity.latestPage = null;
   }
   const combinedTexts = pageTexts.map((text, index) => [text, pageOcrTexts[index]].filter(Boolean).join('\n'));
   const pageMetas = inferPageOrderMetas(combinedTexts);
@@ -884,6 +1028,10 @@ async function processPdfBytes(item, bytes, fileIndex, fileCount, providedTexts 
     return true;
   });
   item.recognizedPages = records.length;
+  for (const record of records) {
+    const preview = previews.get(record.page);
+    if (preview) record.id = preview.record.id;
+  }
   batch.records.push(...records);
   combinedTexts.forEach((text, pageIndex) => {
     const record = records.find(candidate => candidate.pages?.includes(pageIndex + 1) || candidate.page === pageIndex + 1);
@@ -891,15 +1039,20 @@ async function processPdfBytes(item, bytes, fileIndex, fileCount, providedTexts 
       return;
     }
     batch.units.push({
-      id: crypto.randomUUID(), fileId: item.id, page: pageIndex + 1, source: item.file.name,
+      id: previews.get(pageIndex + 1)?.unit.id || crypto.randomUUID(), fileId: item.id, page: pageIndex + 1, source: item.file.name,
       recordId: record.id, orderMeta: pageMetas[pageIndex], text,
       importOrder: batch.files.indexOf(item) * 1000000 + pageIndex
     });
   });
 }
 
-async function processImageFile(item, bytes, fileIndex, fileCount, batch = state) {
-  setProgress(true, Math.round((fileIndex / fileCount) * 88), `正在转换照片 · ${item.file.name}`);
+async function processImageFile(item, bytes, fileIndex, fileCount, batch = state, prepared = null) {
+  if (!prepared) setProgress(true, Math.round((fileIndex / fileCount) * 88), `正在转换照片 · ${item.file.name}`);
+  const {pdfBytes, text, trip} = prepared || await prepareImage(item, Math.round(((fileIndex + .5) / fileCount) * 88), 0);
+  await processPdfBytes(item, pdfBytes, fileIndex, fileCount, [''], batch, [text], trip);
+}
+
+async function prepareImage(item, pct, lane) {
   const decoding = createImageBitmap(item.file, { imageOrientation: 'from-image' });
   let expired = false;
   decoding.then(bitmap => { if (expired) bitmap.close?.(); }).catch(() => {});
@@ -913,19 +1066,23 @@ async function processImageFile(item, bytes, fileIndex, fileCount, batch = state
   context.fillStyle = '#fff';
   context.fillRect(0, 0, canvas.width, canvas.height);
   context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  // Finish both tasks even on encoder failure, before the next file reuses the OCR worker.
+  const encoding = canvasToPdf(canvas).catch(error => ({error}));
+  const mileageScanner = createMileageScanner(scanReader(lane));
   let trip;
   try {
-    mileageScanner ||= createMileageScanner();
     trip = await mileageScanner.scan(bitmap).catch(() => null);
   } finally { bitmap.close?.(); }
-  const text = trip ? '' : await ocrCanvas(canvas, Math.round(((fileIndex + .5) / fileCount) * 88), item.file.name).catch(() => '');
+  const text = trip ? '' : await ocrCanvas(canvas, pct, item.file.name, lane).catch(() => '');
   if (!trip && text && !hasRecognizableSignal(text)) {
     const detected = parseMileageText(text);
     if (detected.kind !== 'review') trip = detected;
     else if (hasMileageLabel(text)) trip = {kind:'actual', metres:null};
   }
-  const pdfBytes = await canvasToPdf(canvas);
-  await processPdfBytes(item, pdfBytes, fileIndex, fileCount, [''], batch, [text], trip);
+  const pdfBytes = await encoding;
+  canvas.width = canvas.height = 0;
+  if (pdfBytes.error) throw pdfBytes.error;
+  return {pdfBytes, text, trip};
 }
 
 async function processOfdFile(item, bytes, fileIndex, fileCount, batch = state) {
@@ -954,9 +1111,11 @@ async function processOfdFile(item, bytes, fileIndex, fileCount, batch = state) 
       pageContext.fillRect(0, 0, pageCanvas.width, pageCanvas.height);
       pageContext.drawImage(canvas, 0, 0);
       const pct = Math.round(((fileIndex + pageNo / ofd.numPages) / fileCount) * 88);
+      const encoding = canvasToJpegBytes(pageCanvas).catch(error => ({error}));
       fallbackTexts.push(needsOcrRecognition(text) ? await ocrCanvas(pageCanvas, pct, item.file.name).catch(() => '') : '');
       pageTexts.push(text);
-      const jpg = await canvasToJpegBytes(pageCanvas);
+      const jpg = await encoding;
+      if (jpg.error) throw jpg.error;
       const image = await converted.embedJpg(jpg);
       const width = viewport.width * .75;
       const height = viewport.height * .75;
@@ -993,31 +1152,52 @@ async function canvasToPdf(canvas) {
 }
 
 function canvasToJpegBytes(canvas) {
-  return new Promise((resolve, reject) => canvas.toBlob(async blob => blob ? resolve(new Uint8Array(await blob.arrayBuffer())) : reject(new Error('图片转换失败')), 'image/jpeg', .94));
+  return new Promise((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('图片转换失败')), 'image/jpeg', .94))
+    .then(blob => blob.arrayBuffer()).then(buffer => new Uint8Array(buffer));
 }
 
-async function ocrPage(page, pct, fileName) {
-  if (!window.Tesseract) return '';
-  setProgress(true, pct, `正在 OCR 扫描件 · ${fileName}`);
+const scanReaders = [];
+let tesseractQueue = Promise.resolve();
+function scanConcurrency() {
+  if (typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined') return 1;
+  const cores = globalThis.navigator?.hardwareConcurrency || 1;
+  const memory = globalThis.navigator?.deviceMemory || 4;
+  if (cores < 4 || memory < 4) return 1;
+  return Math.min(memory >= 8 ? 4 : 2, Math.floor(cores / 2));
+}
+
+function scanReader(lane) {
+  return scanReaders[lane] ||= createScanReader();
+}
+
+async function ocrPage(page, pct, fileName, lane = 0) {
+  if (!window.Tesseract && (typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined')) return '';
+  if (pct !== null) setProgress(true, pct, `正在 OCR 扫描件 · ${fileName}`);
   const base = page.getViewport({ scale: 1 });
   const viewport = page.getViewport({ scale: Math.min(4, 2600 / Math.max(base.width, base.height)) });
   const canvas = document.createElement('canvas');
   canvas.width = viewport.width;
   canvas.height = viewport.height;
   const task = page.render({ canvasContext: canvas.getContext('2d'), viewport });
-  await withTimeout(task.promise, 15000, '渲染扫描页超时', () => task.cancel());
-  return ocrCanvas(canvas, pct, fileName);
+  try {
+    await withTimeout(task.promise, 15000, '渲染扫描页超时', () => task.cancel());
+    return await ocrCanvas(canvas, pct, fileName, lane);
+  } finally { canvas.width = canvas.height = 0; }
 }
 
-async function ocrCanvas(canvas, pct, fileName) {
+async function ocrCanvas(canvas, pct, fileName, lane = 0) {
   if (typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined') {
+    const {recognizeScan, releaseScanWorker} = scanReader(lane);
     try {
-      setProgress(true,pct,`正在精确识别扫描页 · ${fileName}`);
+      if (pct !== null) setProgress(true,pct,`正在精确识别扫描页 · ${fileName}`);
       const text=await withTimeout(recognizeScan(canvas),75000,'扫描页精确识别超时',releaseScanWorker);
       if(hasRecognizableSignal(text))return normalizeOcrText(text);
     }catch(error){console.warn('Local OCR fallback',error.message);releaseScanWorker();}
   }
-  return ocrCanvasTesseract(canvas,pct,fileName);
+  // Only one fallback model, as it has mutable per-page parameters.
+  const job = tesseractQueue.then(() => ocrCanvasTesseract(canvas,pct,fileName));
+  tesseractQueue = job.catch(() => {});
+  return job;
 }
 
 async function ocrCanvasTesseract(canvas, pct, fileName) {
@@ -1037,7 +1217,7 @@ async function ocrCanvasTesseract(canvas, pct, fileName) {
     worker = await withTimeout(opening, 20000, `OCR ${fileName} 初始化超时`);
     sharedOcrWorker = worker;
     await worker.setParameters?.({ preserve_interword_spaces: '1', tessedit_pageseg_mode: '3' });
-    setProgress(true, pct, `正在识别扫描文字 · ${fileName}`);
+    if (pct !== null) setProgress(true, pct, `正在识别扫描文字 · ${fileName}`);
     const result = await withTimeout(worker.recognize(canvas), 30000, `OCR ${fileName} 超时`, terminate);
     let text = result.data.text;
     // Landscape VAT scans have a stable upper-right invoice/date block.
@@ -1056,8 +1236,8 @@ async function ocrCanvasTesseract(canvas, pct, fileName) {
 }
 
 async function releaseOcrWorker() {
-  releaseScanWorker();
-  mileageScanner?.release();
+  for (const reader of scanReaders) reader?.releaseScanWorker();
+  scanReaders.length = 0;
   const worker = sharedOcrWorker;
   sharedOcrWorker = null; ocrInitializing = null;
   await worker?.terminate().catch(() => {});
@@ -1107,16 +1287,32 @@ function withTimeout(promise, ms, message, onTimeout) {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
+// An eight-digit number is only unique within its invoice code. Use the
+// verification identity for these invoices and retain legacy long-number keys.
+function invoiceIdentityKey(record) {
+  if (isMileageRecord(record)) return '';
+  const number = String(record.number || '').normalize('NFKC').toUpperCase().replace(/[^0-9A-Z]/g, '');
+  if (number.length >= 10) return 'number:' + number;
+  return /^\d{8}$/.test(number) ? apiIdentity({ number, finance: record.finance }) : '';
+}
+
+function hasInvoiceConflict(record) {
+  const key = invoiceIdentityKey(record);
+  return Boolean(key && state.records.some(other => other.id !== record.id &&
+    (other.included || other.linkedInvoiceId) && invoiceIdentityKey(other) === key));
+}
+
 function invoiceDedupKeys(record, text) {
   if (isMileageRecord(record)) return [];
+  const identity = invoiceIdentityKey(record);
+  if (identity) return [identity];
   const normalize = value => String(value || '').toUpperCase().replace(/[^0-9A-Z\u4e00-\u9fff]/g, '');
   const number = normalize(record.number);
-  if (number.length >= 10) return [`number:${number}`];
   const content = normalize(text);
-  if (content.length >= 60) return [`content:${simpleHash(content)}`];
+  if (content.length >= 60) return [`content:${number}|${simpleHash(content)}`];
   const seller = normalize(record.seller);
   if (record.date && seller && Number.isFinite(record.amount)) {
-    return [`fields:${record.date}|${seller}|${Number(record.amount).toFixed(2)}|${normalize(record.category)}`];
+    return [`fields:${number}|${record.date}|${seller}|${Number(record.amount).toFixed(2)}|${normalize(record.category)}`];
   }
   return [];
 }
@@ -1196,10 +1392,8 @@ function mergeMultiPageRecords(records) {
   const grouped = [];
   const byInvoice = new Map();
   records.forEach(record => {
-    const normalizedNumber = String(record.number || '').replace(/[^0-9A-Z]/gi, '').toUpperCase();
-    const groupKey = normalizedNumber.length >= 10 && record.invoicePage?.total > 1
-      ? `number:${normalizedNumber}`
-      : `page:${record.page}`;
+    const identity = invoiceIdentityKey(record);
+    const groupKey = identity && record.invoicePage?.total > 1 ? identity : `page:${record.page}`;
     let group = byInvoice.get(groupKey);
     if (!group) {
       group = { ...record, pages: [record.page], pageCount: 1, amountPages: [record.amount].filter(Number.isFinite) };
@@ -1630,15 +1824,52 @@ function setOrderMode(mode) {
   el('secondarySortSelect').querySelectorAll('option').forEach(option => { option.disabled = Boolean(primary && getSortDefinition(option.value)?.field === primary.field); });
 }
 
+// Keep the DOM, focus and painted thumbnails for invoices that did not change.
+const invoiceMarkup = new WeakMap();
+function reconcileInvoices(body, records, markup) {
+  if (!body.ownerDocument) { body.innerHTML = markup.join(''); return; }
+  const existing = new Map([...body.children].map(row => [row.dataset.key, row]));
+  let cursor = body.firstElementChild;
+  for (let i = 0; i < records.length; i++) {
+    const key = records[i].id;
+    let row = existing.get(key);
+    if (!row || invoiceMarkup.get(row) !== markup[i]) {
+      const template = document.createElement('template');
+      template.innerHTML = markup[i];
+      const next = template.content.firstElementChild;
+      next.dataset.key = key;
+      invoiceMarkup.set(next, markup[i]);
+      if (row) {
+        const canvases = new Map([...row.querySelectorAll('[data-thumb]')].map(c => [c.dataset.thumb, c]));
+        for (const canvas of next.querySelectorAll('[data-thumb]')) {
+          const prior = canvases.get(canvas.dataset.thumb);
+          if (prior) canvas.replaceWith(prior);
+        }
+        if (cursor === row) cursor = next;
+        row.replaceWith(next);
+      }
+      row = next;
+    }
+    if (cursor !== row) body.insertBefore(row, cursor);
+    cursor = row.nextElementSibling;
+    existing.delete(key);
+  }
+  for (const row of existing.values()) row.remove();
+}
+
+function resetWorkspaceFilters() {
+  reviewFilter = 'all';
+  reviewType = '';
+  el('reviewSearch').value = '';
+  el('searchToggleButton').classList.remove('has-query');
+  renderInvoiceTable();
+}
+el('filterReset').addEventListener('click', resetWorkspaceFilters);
+
 function renderInvoiceTable() {
   const mileageRecords = state.records.filter(isMileageRecord);
   if (reviewFilter === 'mileage' && !mileageRecords.length) reviewFilter = 'all';
   el('mileageSummary').hidden = reviewFilter !== 'mileage';
-  el('mileageBatchVehicle').disabled = isLocked();
-  const paidTrips = countedRecords(mileageRecords);
-  el('mileageDistance').textContent = `${paidTrips.reduce((sum, record) => sum + record.mileage.metres, 0) / 1000} 公里`;
-  el('mileageTotal').textContent = `¥${money.format(totalAmount(paidTrips))}`;
-  el('mileagePending').textContent = mileageRecords.length === paidTrips.length ? '' : `${mileageRecords.length - paidTrips.length} 条待核对或选车型`;
   const types = [...new Set(state.records.filter(record => matchesReviewFilter(record, reviewFilter)).map(reviewTypeLabel))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
   if (!types.includes(reviewType)) reviewType = '';
   const typeSelect = el('reviewTypeSelect');
@@ -1650,6 +1881,18 @@ function renderInvoiceTable() {
   typeSelect.value = reviewType;
   typeSelect.disabled = !types.length;
   const records = visibleInvoiceRecords();
+  const query = el('reviewSearch').value.trim();
+  el('filterReset').hidden = !query && !reviewType && reviewFilter === 'all';
+  el('filterReset').textContent = (query ? '“' + query + '” · ' : '') + records.length + ' / ' + state.records.length + ' 条 · 清除筛选 ×';
+  el('filterReset').title = el('filterReset').textContent;
+  if (reviewFilter === 'mileage') {
+    const paidTrips = countedRecords(records);
+    const pending = records.length - paidTrips.length;
+    el('mileageBatchVehicle').disabled = isLocked() || !records.length;
+    el('mileageDistance').textContent = `${paidTrips.reduce((sum, record) => sum + record.mileage.metres, 0) / 1000} 公里`;
+    el('mileageTotal').textContent = `¥${money.format(totalAmount(paidTrips))}`;
+    el('mileagePending').textContent = pending ? `${pending} 条待核对或选车型` : '';
+  }
   const unitsByRecord = new Map();
   state.units.forEach(unit => {
     if (!unitsByRecord.has(unit.recordId)) unitsByRecord.set(unit.recordId, []);
@@ -1675,9 +1918,10 @@ function renderInvoiceTable() {
     body.innerHTML = '<div class="collection-empty"><div class="empty-illustration"><span>票</span></div><strong>将 PDF 拖进窗口，开始整理</strong><p>也可以点击上方导入区域选择文件。</p></div>';
   } else if (!records.length) {
     body.innerHTML = '<div class="collection-empty"><strong>没有匹配的票据</strong><p>试试其他关键词或切换识别状态。</p><button id="resetReviewFilters" class="secondary-button" type="button">显示全部票据</button></div>';
-    el('resetReviewFilters').addEventListener('click', () => { reviewFilter = 'all'; reviewType = ''; el('reviewSearch').value = ''; renderInvoiceTable(); el('reviewSearch').focus(); });
+    el('resetReviewFilters').addEventListener('click', resetWorkspaceFilters);
   } else {
-    body.innerHTML = records.map(record => {
+    const usableFiles = new Set(state.files.filter(item => item.pdfDoc && item.pdfBytes).map(item => item.id));
+    const markup = records.map(record => {
       const units = unitsByRecord.get(record.id) || [];
       const first = units[0];
       const position = recordPositions.get(record.id);
@@ -1685,7 +1929,7 @@ function renderInvoiceTable() {
       const trip = record.mileage;
       const displayLabel = trip ? mileageDescription(record) : record.seller || '销售方待核对';
       const status = attachment ? '附件，不计金额' : record.status === 'review' ? '待核对' : record.confirmed ? '已人工核对' : '已识别，尚未人工核对';
-      const statusLabel = attachment ? '附件' : record.status === 'review' ? '待核对' : record.confirmed ? '已核对' : '已识别';
+      const statusLabel = record.provisional ? '预览' : attachment ? '附件' : record.status === 'review' ? '待核对' : record.confirmed ? '已核对' : '已识别';
       const statusClass = attachment ? 'attachment' : record.status === 'review' ? 'review' : record.confirmed ? 'confirmed' : 'recognized';
       const disabled = isLocked() ? 'disabled' : '';
       const thumbs = units.map(unit => `<div class="invoice-page"><button class="invoice-page-preview" type="button" data-unit-preview="${unit.id}" aria-label="放大查看${escapeHtml(record.source)}第${unit.page}页${record.confirmed ? '，已人工核对' : ''}"><canvas data-thumb="${unit.id}" aria-hidden="true"></canvas>${record.confirmed ? '<span class="page-confirmed" role="img" aria-label="已人工核对" title="已人工核对"><img src="./vendor/icons/check2.svg" alt=""></span>' : ''}<span class="page-magnifier" aria-hidden="true"><img src="./vendor/icons/search.svg" alt=""></span></button><button class="invoice-page-delete" type="button" data-unit-delete="${unit.id}" aria-label="删除${escapeHtml(record.source)}第${unit.page}页" ${disabled}><img src="./vendor/icons/x-lg.svg" alt=""></button></div>`).join('');
@@ -1693,15 +1937,10 @@ function renderInvoiceTable() {
         
         <div class="invoice-item-pages">${thumbs || '<span class="no-page">暂无票面，请重试读取</span>'}</div>
         <div class="invoice-item-info"><strong class="invoice-filename" title="${escapeHtml(record.source)}">${escapeHtml(record.source)}</strong><div class="invoice-facts"><span>${escapeHtml(trip ? trip.kind === 'planned' ? '路线规划' : '已完成行程' : record.date || '日期待核对')}</span></div><span class="${trip ? 'trip-card-mileage' : 'invoice-company'}" title="${escapeHtml(displayLabel)}">${escapeHtml(displayLabel)}</span>${record.reviewReason ? `<p class="invoice-issue">${escapeHtml(record.reviewReason)}</p>` : ''}</div>
-        <footer class="invoice-item-footer"><div class="invoice-item-amount">${record.included && Number.isFinite(record.amount) ? `¥ ${money.format(record.amount)}` : '<span>不计入金额</span>'}</div><span class="invoice-status is-${statusClass}" title="${status}">${statusLabel}</span><span class="invoice-category">${escapeHtml(record.category)}</span><div class="invoice-item-controls"><button class="row-action card-select" type="button" data-select-record="${record.id}" aria-pressed="${selectedRecords.has(record.id)}" aria-label="选择${escapeHtml(record.source)}" ${disabled}><svg class="card-action-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path class="selection-tick" d="m8 12 3 3 5-6"/></svg><span data-select-label>${selectedRecords.has(record.id) ? '已选' : '选择'}</span></button><button class="row-action invoice-replace" type="button" data-replace-record="${record.id}" aria-label="替换${escapeHtml(record.source)}整张发票" title="替换整张发票，保留当前位置，可撤销" ${disabled}><svg class="card-action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h15m-4-4 4 4-4 4M20 17H5m4-4-4 4 4 4"/></svg><span>替换</span></button>${!hasExportablePage(record) ? `<button class="row-action" data-retry="${record.fileId}" ${disabled}>重试读取</button><button class="row-action" data-remove-failed="${record.fileId}" ${disabled}>移除</button>` : ''}</div></footer>
+        <footer class="invoice-item-footer"><div class="invoice-item-amount">${(record.included || record.provisional) && Number.isFinite(record.amount) ? `¥ ${money.format(record.amount)}` : !trip && !attachment && !Number.isFinite(record.amount) ? '<span class="amount-missing">金额待补</span>' : '<span>不计入金额</span>'}</div><span class="invoice-status is-${statusClass}" title="${status}">${statusLabel}</span><span class="invoice-category">${escapeHtml(record.category)}</span><div class="invoice-item-controls"><button class="row-action card-select" type="button" data-select-record="${record.id}" aria-pressed="${selectedRecords.has(record.id)}" aria-label="选择${escapeHtml(record.source)}" ${disabled}><svg class="card-action-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path class="selection-tick" d="m8 12 3 3 5-6"/></svg><span data-select-label>${selectedRecords.has(record.id) ? '已选' : '选择'}</span></button><button class="row-action invoice-replace" type="button" data-replace-record="${record.id}" aria-label="替换${escapeHtml(record.source)}整张发票" title="替换整张发票，保留当前位置，可撤销" ${disabled}><svg class="card-action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h15m-4-4 4 4-4 4M20 17H5m4-4-4 4 4 4"/></svg><span>替换</span></button>${!units.some(unit => unit.page > 0 && usableFiles.has(unit.fileId)) ? `<button class="row-action" data-retry="${record.fileId}" ${disabled}>重试读取</button><button class="row-action" data-remove-failed="${record.fileId}" ${disabled}>移除</button>` : ''}</div></footer>
       </article></div>`;
-    }).join('');
-    body.querySelectorAll('[data-retry]').forEach(button => button.addEventListener('click', () => retryFailedFile(button.dataset.retry)));
-    body.querySelectorAll('[data-remove-failed]').forEach(button => button.addEventListener('click', () => removeFailedFile(button.dataset.removeFailed)));
-    body.querySelectorAll('[data-replace-record]').forEach(button => button.addEventListener('click', () => requestInvoiceReplacement(button.dataset.replaceRecord)));
-    body.querySelectorAll('[data-unit-preview]').forEach(button => button.addEventListener('click', () => openPreview(button.dataset.unitPreview)));
-    body.querySelectorAll('[data-unit-delete]').forEach(button => button.addEventListener('click', () => deletePage(button.dataset.unitDelete)));
-    body.querySelectorAll('[data-unit-move]').forEach(button => button.addEventListener('click', () => moveInvoiceGroup(button.dataset.unitMove, Number(button.dataset.direction))));
+    });
+    reconcileInvoices(body, records, markup);
     setupListReordering(body);
     observeListThumbnails(body);
   }
@@ -1730,7 +1969,7 @@ function renderBatchSurface() {
   if (!hasFiles) closeSortPanel();
 }
 
-function render() {
+function render(persist = true) {
   renderBatchSurface();
   renderInvoiceTable();
   const included = countedRecords();
@@ -1761,13 +2000,14 @@ function render() {
   el('exportButton').textContent = '查看明细';
   el('sortModeSelect').disabled = locked || state.units.length < 2;
   el('secondarySortSelect').disabled = locked || state.units.length < 2 || !getSortDefinition(orderMode);
+  el('secondarySortSelect').parentElement.hidden = !getSortDefinition(orderMode);
   el('uploadPanel').classList.toggle('has-files', state.files.length > 0);
   el('searchToggleButton').classList.toggle('has-query', Boolean(el('reviewSearch').value.trim()));
   if (el('previewDialog').open && !previewDirty) {
     if (state.units.some(unit => unit.id === previewState.unitId)) resetPreviewForm();
     else el('previewDialog').close();
   }
-  if (!locked && state.files.length) scheduleDraftSave();
+  if (persist && !locked && state.files.length) scheduleDraftSave();
   if(state.activeView==='finance') {ensureFinanceFields();renderFinance();if(!financeDirty)loadFinanceForm();}
   tour?.refresh();
 }
@@ -2127,6 +2367,17 @@ let selectionHandlersInstalled = false;
 function setupListReordering(body) {
   if (selectionHandlersInstalled) return;
   selectionHandlersInstalled = true;
+  body.addEventListener('click', event => {
+    const button = event.target.closest('button');
+    if (!button || button.disabled) return;
+    const data = button.dataset;
+    if (data.retry) retryFailedFile(data.retry);
+    else if (data.removeFailed) removeFailedFile(data.removeFailed);
+    else if (data.replaceRecord) requestInvoiceReplacement(data.replaceRecord);
+    else if (data.unitPreview) openPreview(data.unitPreview);
+    else if (data.unitDelete) deletePage(data.unitDelete);
+    else if (data.unitMove) moveInvoiceGroup(data.unitMove, Number(data.direction));
+  });
   let drag;
   let suppressClickUntil = 0;
   const region = el('invoiceCollection');
@@ -2140,7 +2391,7 @@ function setupListReordering(body) {
     drag = null;
   };
   document.addEventListener('pointerdown', event => {
-    if (isLocked() || event.button !== 0 || !state.records.length) return;
+    if (state.activeView === 'finance' || isLocked() || event.button !== 0 || !state.records.length) return;
     if (event.target.closest?.('dialog,.workspace-fixed,.topbar,.workspace-toolbar,.summary-grid,.batch-tools,.selection-actions,.page-delete-notice,.undo-empty-toast,.toast')) return;
     if (!event.target.closest?.('[data-record-id]') && event.clientY < region.getBoundingClientRect().top - 18) return;
     const item = event.target.closest('[data-record-id]');
@@ -2205,7 +2456,7 @@ function setupListReordering(body) {
     if (button) selectInvoice(button.dataset.selectRecord, { ctrlKey: true });
   });
   document.addEventListener('keydown', event => {
-    if (event.target?.closest?.('input,select,textarea') || el('previewDialog').open || el('editDialog').open) return;
+    if (state.activeView === 'finance' || isLocked() || document.querySelector('dialog[open]') || event.target?.closest?.('input,select,textarea,[contenteditable]')) return;
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
       event.preventDefault(); visibleInvoiceRecords().forEach(record => selectedRecords.add(record.id)); updateSelectionVisuals();
     } else if (event.key === 'Escape') { clean(); selectedRecords.clear(); selectionAnchor = ''; updateSelectionVisuals(); }
@@ -2240,10 +2491,16 @@ function moveGroupBefore(fromId, toId) {
 
 
 function observeListThumbnails(body) {
-  const draw = canvas => { const unit = state.units.find(item => item.id === canvas.dataset.thumb); if (unit) renderUnitThumbnail(unit, canvas).catch(error => console.warn('thumbnail', error)); };
+  const draw = canvas => {
+    if (canvas.dataset.painting || canvas.dataset.painted || !canvas.isConnected) return;
+    const unit = state.units.find(item => item.id === canvas.dataset.thumb);
+    if (!unit) return;
+    canvas.dataset.painting = '1';
+    renderUnitThumbnail(unit, canvas).catch(error => console.warn('thumbnail', error)).finally(() => delete canvas.dataset.painting);
+  };
   if (typeof IntersectionObserver !== 'undefined') {
-    thumbnailObserver = new IntersectionObserver(entries => entries.forEach(entry => { if (entry.isIntersecting) { thumbnailObserver.unobserve(entry.target); draw(entry.target); } }), { root: el('invoiceScroll'), rootMargin: '180px' });
-    body.querySelectorAll('[data-thumb]').forEach(canvas => thumbnailObserver.observe(canvas));
+    thumbnailObserver ??= new IntersectionObserver(entries => entries.forEach(entry => { if (entry.isIntersecting) { thumbnailObserver.unobserve(entry.target); draw(entry.target); } }), { root: el('invoiceScroll'), rootMargin: '180px' });
+    body.querySelectorAll('[data-thumb]:not([data-painted])').forEach(canvas => thumbnailObserver.observe(canvas));
   } else body.querySelectorAll('[data-thumb]').forEach(draw);
 }
 
@@ -2267,9 +2524,12 @@ function syncRecordPages(record) {
 
 function rebuildInvoiceKeys(batch = state) {
   batch.invoiceKeys.clear();
+  const firstPageText = new Map();
+  for (const unit of batch.units) {
+    if (!firstPageText.has(unit.recordId)) firstPageText.set(unit.recordId, unit.text || '');
+  }
   batch.records.filter(record => (record.included || record.linkedInvoiceId) && Number.isFinite(record.amount)).forEach(record => {
-    const unit = batch.units.find(unit => unit.recordId === record.id);
-    invoiceDedupKeys(record, unit?.text || '').forEach(key => batch.invoiceKeys.add(key));
+    invoiceDedupKeys(record, firstPageText.get(record.id) || '').forEach(key => batch.invoiceKeys.add(key));
   });
 }
 
@@ -2349,11 +2609,13 @@ async function renderUnitThumbnail(unit, canvas) {
   canvas.width = cached.width;
   canvas.height = cached.height;
   canvas.getContext('2d').drawImage(cached, 0, 0);
+  canvas.dataset.painted = '1';
 }
 
 function autoArrangeFiles(silent = false) {
   if (isLocked()) return;
-  const original = [...state.units];
+  // Old paired drafts can contain the same page ID multiple times.
+  const original = [...new Map(state.units.map(unit => [unit.id, unit])).values()];
   const groups = [];
   const flightTypes = ['flight-boarding', 'flight-invoice', 'flight-itinerary'];
   const flightRank = { 'flight-boarding': 0, 'flight-invoice': 1, 'flight-itinerary': 2 };
@@ -2364,7 +2626,9 @@ function autoArrangeFiles(silent = false) {
   });
   const unitAmount = unit => state.records.find(record => record.id === unit.recordId)?.amount;
   const knownPrefixes = ['CA','MU','CZ','HU','SC','MF','ZH','HO','FM','KN','JD','BK','GS','GJ','NS','EU','PN','TV','KY','QW','GX','AQ','LT','JR','RY','FU','UQ','DR','8L','9C','3U'];
-  const looseInvoices = original.filter(unit => unit.orderMeta?.type === 'flight-invoice' && !knownPrefixes.some(prefix => unit.orderMeta?.key?.startsWith(prefix)));
+  const pairedIds = new Set(groups.flat().map(unit => unit.id));
+  const looseInvoices = original.filter(unit => unit.orderMeta?.type === 'flight-invoice' && !pairedIds.has(unit.id) &&
+    !knownPrefixes.some(prefix => unit.orderMeta?.key?.startsWith(prefix)));
   looseInvoices.forEach(invoice => {
     const invoiceAmount = unitAmount(invoice);
     const amountMatches = groups.filter(group => group.some(unit => unit.orderMeta.type === 'flight-itinerary' && Number.isFinite(invoiceAmount) && unitAmount(unit) === invoiceAmount));
@@ -2542,7 +2806,7 @@ function openEdit(id, selectedPage = null) {
 
 function capturePreviewScope(id) {
   const recordId = state.units.find(unit => unit.id === id)?.recordId;
-  const visibleIds = new Set(visibleInvoiceRecords().map(record => record.id));
+  const visibleIds = new Set((state.activeView === 'finance' ? financeVisibleRecords() : visibleInvoiceRecords()).map(record => record.id));
   previewRecordScope = visibleIds.has(recordId) && visibleIds.size < state.records.length ? visibleIds : null;
 }
 
@@ -2734,6 +2998,7 @@ function savePreview(next) {
   previewDirty = false;
   render();
   renderPreviewDetails(record, unit);
+  if (state.activeView==='finance') void hydrateApiVerification();
   if (next) {
     const units = previewUnits();
     const index = units.findIndex(item => item.id === unit.id);
@@ -2969,9 +3234,7 @@ function commitRecordChanges(record, values) {
   if (values.included && (!values.seller || /待核对|未识别/.test(values.seller))) return { error: '请补充票面上的销售方名称', field: 'Seller' };
   const next = { ...record, ...values, amount: amount === '' ? null : Number(amount) };
   if (next.amount != null && !Number.isFinite(next.amount)) return { error: '金额格式不正确', field: 'Amount' };
-  const normalizeNumber = value => String(value || '').toUpperCase().replace(/[^0-9A-Z]/g, '');
-  const number = normalizeNumber(next.number);
-  if (next.included && number.length >= 10 && state.records.some(candidate => candidate.id !== record.id && (candidate.included || candidate.linkedInvoiceId) && normalizeNumber(candidate.number) === number)) return { error: '本批已有相同票号，请核对或仅作附件，避免重复计算', field: 'Number' };
+  if (next.included && hasInvoiceConflict(next)) return { error: '本批已有相同票号，请核对或仅作附件，避免重复计算', field: 'Number' };
   if (record.linkedInvoiceId) { next.linkOverride = true; next.linkedInvoiceId = ''; }
   const changedAmount = record.amount !== next.amount;
   if (next.buyer !== record.buyer || next.buyerTaxId !== record.buyerTaxId) { next.buyerSource = '人工修改'; next.buyerReviewedKey = ''; }
@@ -3064,7 +3327,7 @@ function setFinanceView(show, navigate=true) {
   document.body?.classList.toggle('finance-active',show);
   document.title=show?'财务审查 · 票据台':'票据台';
   if(navigate && (window.location.hash==='#finance')!==show)window.history.pushState(null,'',show?'#finance':window.location.pathname+window.location.search);
-  if(!show){financeRenderRevision++;canvasTasks.get(el('financeCanvas'))?.task?.cancel();canvasTasks.delete(el('financeCanvas'));}
+  if(!show){financePreviewState.renderKey='';financeRenderRevision++;canvasTasks.get(el('financeCanvas'))?.task?.cancel();canvasTasks.delete(el('financeCanvas'));}
 }
 
 function syncFinanceRoute() {
@@ -3084,6 +3347,8 @@ function financeVisibleRecords(keepCurrent=true) {
     const attachment=isFinanceAttachment(record);
     const result=verificationResult(record)?.result;
     if(filter==='attachments')return attachment;
+    if(filter==='excluded')return !attachment && !record.included;
+    if(filter==='missingAmount')return !attachment && !Number.isFinite(record.amount);
     if(filter==='unverified')return !attachment&&!result;
     if(filter==='verified')return result==='consistent';
     if(filter==='verification-issue')return !attachment&&result&&result!=='consistent';
@@ -3100,12 +3365,34 @@ function setFinancePane(pane) {
 
 function resetFinanceTransform(){resetTransform(financePreviewState,el('financeCanvas'),el('financeZoomReset'));}
 
+function handleFinanceShortcut(event) {
+  if(state.activeView!=='finance'||event.defaultPrevented||event.isComposing||event.altKey||event.shiftKey||document.querySelector('dialog[open]'))return;
+  if(event.ctrlKey||event.metaKey){
+    if(event.key!=='Enter'&&event.key.toLowerCase()!=='s')return;
+    event.preventDefault();
+    if(event.repeat||isLocked()||el('financeForm').hidden||el('financeSaveButton').hidden)return;
+    saveFinance(event.key==='Enter');
+    return;
+  }
+  if(event.target?.closest?.('input, select, textarea, [contenteditable]'))return;
+  const inList=Boolean(event.target?.closest?.('#financeList'));
+  const direction=event.key==='ArrowLeft'||(inList&&event.key==='ArrowUp')?-1:
+    event.key==='ArrowRight'||(inList&&event.key==='ArrowDown')?1:0;
+  if(direction){event.preventDefault();stepFinance(direction);}
+}
+
+function revealCurrentFinanceRecord() {
+  const current=el('financeList').querySelector('[data-finance-record][aria-pressed="true"]');
+  if(el('financeList').contains?.(document.activeElement))current?.focus({preventScroll:true});
+  current?.scrollIntoView({block:'nearest',inline:'nearest'});
+}
+
 function stepFinance(direction) {
   if(financeDirty||!canInspectFinance()){el('financeMessage').textContent='请先保存或重置修改，等待处理结束';return;}
   const records=financeVisibleRecords(),index=records.findIndex(record=>record.id===financeRecordId),next=records[index+direction];
   if(index<0||!next)return;
   financeRecordId=next.id;renderFinance();loadFinanceForm();
-  document.querySelector(`[data-finance-record="${financeRecordId}"]`)?.scrollIntoView({block:'nearest'});
+  revealCurrentFinanceRecord();
 }
 
 function inspectFinanceResult(id) {
@@ -3117,6 +3404,7 @@ function inspectFinanceResult(id) {
   financeRecordId=id;
   renderFinance();
   loadFinanceForm();
+  revealCurrentFinanceRecord();
   setFinancePane('fields');
   el('financeVerificationSection').scrollIntoView?.({block:'nearest'});
 }
@@ -3127,33 +3415,44 @@ async function renderFinanceOriginal() {
   if(!units.some(unit=>unit.id===financePreviewState.unitId)){
     financePreviewState.unitId=units[0]?.id||'';financePreviewState.rotation=0;resetFinanceTransform();
   }
-  const records=financeVisibleRecords(),index=records.findIndex(record=>record.id===financeRecordId);
-  el('financePrevButton').disabled=index<=0||!canInspectFinance();el('financeNextButton').disabled=index<0||index>=records.length-1||!canInspectFinance();
-  el('financePageSelect').innerHTML=units.map((unit,i)=>`<option value="${escapeHtml(unit.id)}">${i+1} / ${units.length} 页</option>`).join('');
+  const pageOptions=units.map((unit,i)=>`<option value="${escapeHtml(unit.id)}">${i+1} / ${units.length} 页</option>`).join('');
+  if (el('financePageSelect').dataset.options!==pageOptions) {
+    el('financePageSelect').innerHTML=pageOptions;
+    el('financePageSelect').dataset.options=pageOptions;
+  }
   el('financePageSelect').value=financePreviewState.unitId;
   el('financePageSelect').hidden=units.length<2;
   el('financePageSelect').disabled=units.length<2;
   const unit=units.find(unit=>unit.id===financePreviewState.unitId),file=state.files.find(file=>file.id===unit?.fileId);
-  const canvas=el('financeCanvas'),loading=el('financeLoading'),revision=++financeRenderRevision;
+  const canvas=el('financeCanvas'),loading=el('financeLoading'),stage=el('financeStage');
+  const key=[unit?.id,financePreviewState.rotation,stage.clientWidth,stage.clientHeight,window.devicePixelRatio].join('|');
+  // Form saves and each incoming receipt can refresh the same preview repeatedly.
+  if(file?.pdfDoc && key===financePreviewState.renderKey)return;
+  financePreviewState.renderKey=file?.pdfDoc?key:'';
+  const revision=++financeRenderRevision;
   canvasTasks.get(canvas)?.task?.cancel();canvasTasks.delete(canvas);
-  // Hide the old ticket while changing identity, so it cannot be mistaken for the new fields.
-  canvas.hidden=true;loading.hidden=false;
+  // Keep the same page visible when resizing. Never show a previous invoice next to new fields.
+  canvas.hidden=!unit || canvas.dataset.unit!==unit.id;
+  loading.hidden=Boolean(file?.pdfDoc);
   el('financeOriginalLabel').textContent=unit?`第 ${state.records.findIndex(record=>record.id===financeRecordId)+1} 条 · 来源第 ${unit.page} 页`:'';
   if(!file?.pdfDoc){loading.textContent='未找到原始票面，请重新导入文件';el('financeStage').setAttribute('aria-busy','false');return;}
   loading.textContent='正在绘制原票…';
-  el('financeStage').setAttribute('aria-busy','true');
+  stage.setAttribute('aria-busy','true');
+  const delay=setTimeout(()=>{if(revision===financeRenderRevision&&canvas.hidden)loading.hidden=false;},180);
   try{
     await new Promise(resolve=>requestAnimationFrame(resolve));
     if(revision!==financeRenderRevision)return;
-    await renderPdfPageToCanvas(file,unit.page,canvas,el('financeStage'),loading,financePreviewState.rotation);
-    if(revision===financeRenderRevision)canvas.hidden=false;
-  }catch(error){if(revision===financeRenderRevision){loading.hidden=false;loading.textContent='原票预览失败，请切换页面重试';}}
-  finally{if(revision===financeRenderRevision)el('financeStage').setAttribute('aria-busy','false');}
+    await renderPdfPageToCanvas(file,unit.page,canvas,stage,loading,financePreviewState.rotation);
+    if(revision===financeRenderRevision){canvas.dataset.unit=unit.id;canvas.hidden=false;}
+  }catch(error){if(revision===financeRenderRevision){financePreviewState.renderKey='';canvas.hidden=true;loading.hidden=false;loading.textContent='原票预览失败，请切换页面重试';}}
+  finally{clearTimeout(delay);if(revision===financeRenderRevision)stage.setAttribute('aria-busy','false');}
 }
 
 function renderFinance() {
   const records = financeRecords();
   const totals = financialTotals(records, hasExportablePage);
+  const excluded = records.filter(record => !isFinanceAttachment(record) && !record.included).length;
+  el('financeExcludedOption').textContent = '未计入报销（' + excluded + '）';
   el('financeCandidate').textContent = '¥'+money.format(totals.candidate/100);
   el('financeConfirmed').textContent = '¥'+money.format(totals.confirmed/100);
   el('financePending').textContent = totals.pending;
@@ -3171,6 +3470,10 @@ function renderFinance() {
   el('financeApiToolsButton').disabled=isLocked();
   if(el('financeToolsDialog').open)renderFinanceBatchPlan();
   if(visible.length&&!visible.some(record=>record.id===financeRecordId)&&!financeDirty){financeRecordId=visible[0].id;loadFinanceForm();}
+  const index=visible.findIndex(record=>record.id===financeRecordId);
+  el('financePrevButton').disabled=index<=0||!canInspectFinance();
+  el('financeNextButton').disabled=index<0||index>=visible.length-1||!canInspectFinance();
+  el('financeSaveNext').disabled=isLocked()||index<0||index>=visible.length-1;
   el('financeListCount').textContent = `显示 ${visible.length} / ${records.length} 条`;
   const list = el('financeList');
   const focusedId = document.activeElement?.dataset?.financeRecord;
@@ -3178,7 +3481,7 @@ function renderFinance() {
     const f=record.finance || {};
     const attachment=isFinanceAttachment(record);
     const current = verificationActivity?.running && verificationActivity.current === apiIdentity(record);
-    return `<button type="button" class="finance-row ${record.id === financeRecordId ? 'active' : ''}" data-finance-record="${escapeHtml(record.id)}" aria-pressed="${record.id === financeRecordId}" ${canInspectFinance()?'':'disabled'}><span class="finance-row-heading"><strong>第 ${state.records.indexOf(record)+1} 条 · ${escapeHtml(attachment?'辅助凭证':invoiceTypeLabels[f.type] || '票种待核对')}</strong><b>${attachment?'不计金额':Number.isFinite(record.amount)?`¥${money.format(record.amount)}`:'金额待核对'}</b></span><span>${escapeHtml(attachment?record.source:record.seller || '销售方待核对')}</span><span>${attachment?'行程、清单等附件 · 保留原件供比对':`税率 ${f.rates?.length?f.rates.join('% / ')+'%':f.exempt?'免税':'待核对'} · 票面税额 ${Number.isFinite(f.tax)?'¥'+money.format(f.tax):'未识别'}`}</span><span class="finance-row-status"><span class="verification-badge" data-result="${current?'working':attachment?'attachment':verificationResult(record)?.result||'unchecked'}">${current?'查验中':escapeHtml(verificationLabel(record).replace('人工记录：',''))}</span></span></button>`;
+    return `<button type="button" class="finance-row ${record.id === financeRecordId ? 'active' : ''}" data-finance-record="${escapeHtml(record.id)}" aria-pressed="${record.id === financeRecordId}" ${canInspectFinance()?'':'disabled'}><span class="finance-row-heading"><strong>第 ${state.records.indexOf(record)+1} 条 · ${escapeHtml(attachment?'辅助凭证':invoiceTypeLabels[f.type] || '票种待核对')}</strong><b>${attachment?'不计金额':Number.isFinite(record.amount)?`¥${money.format(record.amount)}`:'金额待核对'}</b></span><span>${escapeHtml(attachment?record.source:record.seller || '销售方待核对')}</span><span>${attachment?'行程、清单等附件 · 保留原件供比对':`税率 ${f.rates?.length?f.rates.join('% / ')+'%':f.exempt?'免税':'待核对'} · 票面税额 ${Number.isFinite(f.tax)?'¥'+money.format(f.tax):'未识别'}`}</span><span class="finance-row-status">${!attachment&&!record.included?'<span class="finance-excluded">未计入</span>':''}<span class="verification-badge" data-result="${current?'working':attachment?'attachment':verificationResult(record)?.result||'unchecked'}">${current?'查验中':escapeHtml(verificationLabel(record).replace('人工记录：',''))}</span></span></button>`;
   }).join('');
   if(focusedId) (Array.from(list.querySelectorAll('[data-finance-record]')).find(button=>button.dataset.financeRecord===focusedId)||list).focus({preventScroll:true});
 }
@@ -3215,37 +3518,49 @@ function loadFinanceForm({preservePreview=false}={}) {
   const plan=desktop&&!attachment&&!result?planVerification(financeRecords(),[record]):null;
   const hasOtherResult=Boolean(plan?.counts.handled);
   const statusLabel=({'01':'正常','02':'作废','03':'红冲'})[api?.receipt?.invoiceStatus];
-  const returnedType=({'01':'增值税专用发票','02':'普通发票','03':'机动车销售统一发票','04':'二手车销售统一发票','05':'铁路电子客票','06':'航空电子客票'})[api?.receipt?.invoiceType];
+  const returnedType=api?.typeLabel;
+  const manual=record.verification?.key===verificationKey(record)?record.verification:null;
+  const resolvedManually=Boolean(api && result===manual);
+  const showSupplement=Boolean(api && (api.result!=='consistent'||manual));
   const outcome=statusLabel==='作废'||statusLabel==='红冲'?'发票已'+statusLabel:api?.result==='inconsistent'?'票面字段不一致':verificationLabel(record).replace('人工记录：','');
   el('financeVerificationBadge').textContent=hasOtherResult?'同票已有查验记录':outcome;
   el('financeVerificationBadge').dataset.result=result?.result||'unchecked';
+  el('financeVerificationSection').dataset.result=result?.result||'unchecked';
   const checkedAt=new Date(result?.checkedAt||'');
-  el('financeVerificationTime').textContent=result?(api?'柠檬云 · 本机记录':'官网 · 人工登记')+(Number.isFinite(+checkedAt)?' · '+checkedAt.toLocaleString('zh-CN',{hour12:false}):''):'';
+  el('financeVerificationTime').textContent=result?(result.source==='lemon'?'柠檬云 · 本机记录':'官网 · 人工登记')+(Number.isFinite(+checkedAt)?' · '+checkedAt.toLocaleString('zh-CN',{hour12:false}):''):'';
+  el('financeManualResult').textContent=api&&manual&&!resolvedManually?verificationLabel({...record,apiReceipt:null})+' · 仍需复核原回执':'';
+  el('financeRecordVerification').textContent=manual?'修改人工登记':api?'补登记官网结果':'登记官方结果';
+  el('financeRecordVerification').hidden=Boolean(api&&!showSupplement);
   el('financeAttachmentNotice').hidden=!attachment;
   el('financeOriginalTitle').textContent=attachment?'凭证原件':'发票原件';
   el('financeSaveFooter').classList.toggle('message-only',attachment);
   el('financeInvoiceControls').hidden=attachment;
+  el('financePreviewButton').textContent=record.included?'核对报销信息':'未计入 · 核对报销';
+  el('financePreviewButton').classList.toggle('is-excluded', !record.included);
   el('financeVerificationSection').hidden=attachment;
   el('financeApiVerify').hidden=!plan?.jobs.length;
   el('financeApiVerify').textContent=financeCacheState==='ready'&&!financeApiConfigured?'配置密钥':'查验此票';
-  el('financeApiHint').textContent=result?'':hasOtherResult?'请查看本批同票的原有记录。':!desktop?'网页版可使用官网查验。':financeCacheState==='loading'?'正在读取本机查验记录…':financeCacheState==='error'?'本机记录读取失败，请从批量查验入口重新读取。':plan?.invalid.get(record)||'';
+  el('financeApiHint').textContent=result?'':hasOtherResult?'请查看本批同票的原有记录。':!desktop?'':financeCacheState==='loading'?'正在读取本机查验记录…':financeCacheState==='error'?'本机记录读取失败，请从批量查验入口重新读取。':plan?.invalid.get(record)||'';
   el('financeApiResult').hidden=!api;
-  el('financeApiResultMessage').textContent=api?.result==='consistent'?(statusLabel?'票据状态：'+statusLabel+' · ':'')+'已比对字段一致。':api?.result==='inconsistent'?'请对照原票，暂不确认抵扣。':api?.result==='retrieved'?'服务返回字段不完整，无法确认一致。':api?.result==='notfound'?'请复核票面字段，查无此票不代表假票。':api?'未能确认结果。请在官网核对，不会重复提交。':'';
+  el('financeApiResultMessage').textContent=resolvedManually?'已保留原查验回执，不重复提交。':api?.result==='inconsistent'?'请对照原票，暂不确认抵扣。':api?.result==='retrieved'?'回执字段不完整，请在官网核对。':api?.result==='notfound'?'请复核票面字段，查无此票不代表假票。':api&&api.result!=='consistent'?'请在官网核对，本票不会重复提交。':'';
   const differences=api?.differences||[];
   el('financeApiDifferences').hidden=!differences.length;
   el('financeApiDifferences').innerHTML=differences.map(({label,local,remote})=>`<li><strong>${escapeHtml(label)}</strong> <span>本机：${escapeHtml(local??'未识别')}</span> <span>返回：${escapeHtml(remote)}</span></li>`).join('');
   const remote=api?.receipt?.fields||{};
-  el('financeApiReturned').innerHTML=api?fields([['发票状态',statusLabel||'服务未返回'],['返回票种',returnedType||'未返回'],['返回票号',remote.number||'未返回'],['开票日期',remote.date||'未返回'],['返回价税合计',remote.gross||'未返回'],['返回购买方',remote.buyer||'未返回'],['返回购买方税号',remote.buyerTaxId||'未返回'],['返回销售方',remote.seller||'未返回'],['不含税额 / 税额',`${remote.net||'未返回'} / ${remote.tax||'未返回'}`],...(api.receipt.message?[['服务说明',api.receipt.message]]:[])]):'';
+  el('financeApiReturned').innerHTML=api?fields([['柠檬云结果',verificationLabel({...record,verification:null})],['查验时间',api.checkedAt?new Date(api.checkedAt).toLocaleString('zh-CN',{hour12:false}):'未返回'],['发票状态',statusLabel||'服务未返回'],['返回票种',returnedType||'未返回'],['返回票号',remote.number||'未返回'],['开票日期',remote.date||'未返回'],['返回价税合计',remote.gross||'未返回'],['返回购买方',remote.buyer||'未返回'],['返回购买方税号',remote.buyerTaxId||'未返回'],['返回销售方',remote.seller||'未返回'],['不含税额 / 税额',`${remote.net||'未返回'} / ${remote.tax||'未返回'}`],...(api.receipt.message?[['服务说明',api.receipt.message]]:[])]):'';
   el('financeVerificationFields').innerHTML=fields(verificationFields(record));
   const checks=auditInvoices(state.records,hasExportablePage).find(item=>item.id===record.id)?.issues||[];
   el('financeChecks').innerHTML=checks.length?checks.map(issue=>`<li>${escapeHtml(issue)}</li>`).join(''):'<li>本地字段与金额预审未发现异常；不代表官方真伪查验。</li>';
   el('financeForm').querySelectorAll('input,select,textarea,button').forEach(input=>{input.disabled=isLocked();});
   el('financeApiVerify').disabled=isLocked()||financeCacheState!=='ready';
-  el('financeRecordVerification').disabled=isLocked()||Boolean(api);
+  el('financeRecordVerification').disabled=isLocked()||Boolean(api&&!showSupplement);
   el('financeSaveButton').hidden=attachment;el('financeResetButton').hidden=attachment;
+  el('financeSaveNext').hidden=attachment;
+  el('financeSaveNext').disabled=isLocked()||el('financeNextButton').disabled;
   const original=financeOriginalFile(record,state.units,state.files);
   el('financeDownloadOriginal').disabled=isLocked()||!original;
   el('financeSingleExportButton').disabled=isLocked()||!hasExportablePage(record);
+  el('financePreviewButton').disabled = isLocked();
   el('financeOriginalHint').textContent=original?'保留导入时的原始字节，是否可导入官网以官方支持格式为准。':'当前票据来自合集、裁页、图片或缺失原件；请使用查验字段或另找独立电子原票。';
   el('financeMessage').textContent='';
   financeDirty=false;
@@ -3259,7 +3574,7 @@ function updateFinanceDecisionFields(){
   el('financeNoteField').hidden=!showNote;el('financeAddNote').hidden=showNote;
 }
 
-function saveFinance() {
+function saveFinance(advance=false) {
   if (isLocked()) return;
   const record=state.records.find(record=>record.id===financeRecordId);
   if (!record) return;
@@ -3271,6 +3586,7 @@ function saveFinance() {
   if ([net,tax].some(Number.isNaN) || rates.some(rate=>!Number.isFinite(rate)||rate<0||rate>100)) return fail('请填写有效税率及金额，金额最多两位小数');
   const decision=el('financeDecision').value;
   const next={...record,finance:{...record.finance,type:el('financeType').value,rates:[...new Set(rates)],net,tax,code:el('financeCode').value.trim(),checkCode:el('financeCheckCode').value.trim(),exempt:el('financeExempt').checked,source:'财务人工核对'}};
+  if (next.included && hasInvoiceConflict(next)) return fail('本批已有相同发票，请核对发票代码和票号，避免重复计算');
   const key=financeKey(next);
   const review={key,decision,amount:decision==='deduct'?amount:0,note:el('financeNote').value.trim(),useConfirmed:el('financeDeductionChecked').checked,savedAt:new Date().toISOString()};
   next.financeReview=review;
@@ -3284,12 +3600,19 @@ function saveFinance() {
     if (!Number.isFinite(amount)||financeAssessment(next,hasExportablePage(record)).kind!=='confirmed') return fail('此票不满足抵扣确认条件，请核对票种、价税合计、用途及税额；普通发票不自动抵扣');
   }
   if(decision==='no' && !review.note) return fail('请填写不抵扣原因，便于后续复核');
+  const visible=financeVisibleRecords();
+  const currentIndex=visible.findIndex(item=>item.id===record.id);
+  const nextId=currentIndex>=0?visible[currentIndex+1]?.id:null;
   const changed=verificationKey(record)!==verificationKey(next);
   record.finance=next.finance; record.financeReview=review;
+  if (changed) rebuildInvoiceKeys();
   if(changed)record.verification=null;
+  const moved=nextId&&(advance||!financeVisibleRecords().some(item=>item.id===record.id));
+  if(moved)financeRecordId=nextId;
   financeDirty=false;scheduleDraftSave(); renderFinance(); loadFinanceForm();
+  if(moved)revealCurrentFinanceRecord();
   if(changed)void hydrateApiVerification();
-  el('financeMessage').textContent='财务审查已保存';
+  showFinanceMessage(moved?'已保存上一张，正在核对下一张':'财务审查已保存');
 }
 
 function renderFinanceBatchPlan(){
@@ -3353,6 +3676,14 @@ async function saveApiConfiguration(event){
   finally{button.disabled=false;}
 }
 
+let verificationNoticeTimer;
+function dismissVerificationNotice(){
+  if(verificationActivity?.running)return;
+  clearTimeout(verificationNoticeTimer);
+  verificationActivity=null;
+  renderVerificationActivity();
+}
+
 async function runApiVerification(batch=false){
   if(isLocked()||financeDirty||previewDirty)return toast('请先保存或重置修改，等待当前处理结束');
   const desktop=window.invoiceDesktop;if(!desktop?.verifyInvoice||financeCacheState!=='ready'||!financeApiConfigured)return;
@@ -3361,6 +3692,7 @@ async function runApiVerification(batch=false){
   const {jobs,counts,invalid,skipped}=planVerification(records,selected);
   if(!jobs.length){if(batch)renderFinanceBatchPlan();else if(invalid.size)toast(invalid.values().next().value);return;}
   financeApiBusy=true;
+  clearTimeout(verificationNoticeTimer);
   if(batch)el('financeToolsDialog').close();
   el('financeProgress').hidden=true;
   el('financeImportActivity').hidden=true;
@@ -3404,6 +3736,7 @@ async function runApiVerification(batch=false){
     financeApiBusy=false;
     Object.assign(verificationActivity,{running:false,stopped,current:'',stage:''});
     renderVerificationActivity();
+    verificationNoticeTimer=setTimeout(dismissVerificationNotice,batchNoticeDuration);
     const summary='已返回 '+completed+' 张：一致 '+outcomes.consistent+'，需复核 '+outcomes.issue+'，未确认 '+outcomes.unknown+'。';
     const skipText=skipped?'跳过 '+skipped+' 条（'+Object.entries(financeSkipLabels).filter(([key])=>counts[key]).map(([key,label])=>label+' '+counts[key]).join('、')+'）。':'';
     const stopText=stopped?'查验已停止，'+(jobs.length-completed)+' 张未取得结果。':'';
@@ -3431,10 +3764,13 @@ async function openOfficialVerification(event){
 function openVerificationResult(){
   if(financeDirty||isLocked()){el('financeMessage').textContent='请先保存或重置财务修改，等待处理结束';return;}
   const r=state.records.find(record=>record.id===financeRecordId);if(!r)return;
-  if(isFinanceAttachment(r)||apiVerification(r))return;
+  const api=apiVerification(r),manual=r.verification?.key===verificationKey(r)?r.verification:null;
+  if(isFinanceAttachment(r)||(api?.result==='consistent'&&!manual))return;
   financeVerificationTarget={id:r.id,key:verificationKey(r)};
   el('financeResultIdentity').textContent=[r.number||'票号未识别',r.date||'日期未识别'].join(' · ');
-  el('financeVerified').value=verificationResult(r)?.result||'unchecked';
+  el('financeVerified').value=manual?.result||'unchecked';
+  el('financeResultTitle').textContent=api?'补登记官方查验结果':'登记官方查验结果';
+  el('financeResultReceipt').hidden=!api;
   el('financeResultMessage').textContent='';updateVerificationAck();
   el('financeVerificationDialog').showModal();
 }
@@ -3455,7 +3791,7 @@ function saveVerificationResult(){
   if(['inconsistent','notfound'].includes(result)&&r.financeReview?.decision==='deduct')r.financeReview={...r.financeReview,decision:'pending',amount:0,useConfirmed:false};
   el('financeVerificationDialog').close();financeVerificationTarget=null;
   scheduleDraftSave();renderFinance();loadFinanceForm();
-  el('financeMessage').textContent=result==='unchecked'?'已清除查验记录':'已保存人工登记的官方结果';
+  el('financeMessage').textContent=result==='unchecked'?'已清除人工登记':'已保存人工登记的官方结果';
   if(!financeVisibleRecords().length)toast(el('financeMessage').textContent);
 }
 
@@ -3513,8 +3849,15 @@ async function exportFinanceWorkbook() {
   const header=['批次序号','开票日期','报销金额（元）','合并 PDF 页码','票种','票号','购买方','购买方税号','销售方','价税合计','不含税金额','税率/征收率','票面税额','专票候选税额','财务确认抵扣额','审查状态','查验结果','备注','来源文件','查验来源','查验时间','查验说明','返回发票状态'];
   const entries=buildExportIndex().entries.filter(({record}) => !isMileageRecord(record));
   const financeEntries=entries.map(({record:r,index,attachment,amount,pdfPages})=>{
-    const f=r.finance||{},a=financeAssessment(r,hasExportablePage(r)),v=verificationResult(r);
-    return {attachment,row:[index+1,formatExportDate(r.date),amount,pdfPages,attachment?'辅助凭证':invoiceTypeLabels[f.type]||'待核对',r.number,r.buyer,r.buyerTaxId,r.seller,attachment?'':r.amount??'',attachment?'':f.net??'',attachment?'':f.rates?.length?f.rates.join('% / ')+'%':f.exempt?'免税':'',attachment?'':f.tax??'',a.candidate??'',attachment?'':a.confirmed,a.label,verificationLabel(r),r.financeReview?.key===financeKey(r)?r.financeReview.note:'',r.source,v?.source==='lemon'?'柠檬云 API':v?'人工登记':'',v?.checkedAt||'',v?.receipt?.message||'',({'01':'正常','02':'作废','03':'红冲'})[v?.receipt?.invoiceStatus]||'']};
+    const f=r.finance||{},a=financeAssessment(r,hasExportablePage(r)),v=verificationResult(r),api=apiVerification(r);
+    const manual=!attachment && r.verification?.key===verificationKey(r)?r.verification:null;
+    const evidence=[
+      api&&manual?`柠檬云：${verificationLabel({...r,verification:null})} ${api.checkedAt}`:'',
+      api?.receipt.message,
+      api?.differences.map(d=>`${d.label}：本机 ${d.local}，返回 ${d.remote}`).join('；'),
+      api&&manual?`${verificationLabel({...r,apiReceipt:null})} ${manual.checkedAt||''}`:''
+    ].filter(Boolean).join(' · ');
+    return {attachment,row:[index+1,formatExportDate(r.date),amount,pdfPages,attachment?'辅助凭证':invoiceTypeLabels[f.type]||'待核对',r.number,r.buyer,r.buyerTaxId,r.seller,attachment?'':r.amount??'',attachment?'':f.net??'',attachment?'':f.rates?.length?f.rates.join('% / ')+'%':f.exempt?'免税':'',attachment?'':f.tax??'',a.candidate??'',attachment?'':a.confirmed,a.label,verificationLabel(r),r.financeReview?.key===financeKey(r)?r.financeReview.note:'',r.source,api&&manual?'柠檬云 API + 人工登记':api?'柠檬云 API':manual?'人工登记':'',v?.checkedAt||'',evidence,({'01':'正常','02':'作废','03':'红冲'})[api?.receipt.invoiceStatus]||'']};
   });
   const totals=financialTotals(financeRecords(),hasExportablePage);
   const totalRow=header.map(()=> '');
@@ -3551,6 +3894,7 @@ async function retryRecordRecognition() {
     if(record.finance?.source!=='财务人工核对') {
       const finance={...record.finance};
       for(const field of ['net','tax'])if(finance[field]==null&&next.finance?.[field]!=null)finance[field]=next.finance[field];
+      if (!finance.code && next.finance?.code && record.number === next.number) finance.code = next.finance.code;
       if(!finance.type||['unknown','other'].includes(finance.type))finance.type=next.finance?.type || 'unknown';
       if(!finance.rates?.length)finance.rates=next.finance?.rates || [];
       for(const flag of ['transport','restricted','exempt'])finance[flag]=Boolean(finance[flag]||next.finance?.[flag]);
@@ -3558,8 +3902,7 @@ async function retryRecordRecognition() {
     }
     if(!record.confirmed){record.status='review';record.reviewReason=next.reviewReason || '已补充 OCR，请对照原票核对';}
     units.forEach((unit,i)=>{unit.text += '\n'+texts[i];});
-    const duplicate=state.records.some(other=>other.id!==record.id&&other.included&&other.number&&other.number===record.number);
-    if(duplicate){record.included=false;record.status='review';record.reviewReason='与本批其他票据重号，未计入金额';}
+    if(hasInvoiceConflict(record)){record.included=false;record.status='review';record.reviewReason='与本批其他票据重号，未计入金额';}
     rebuildInvoiceKeys();scheduleDraftSave();
   }catch(error){el('financeMessage').textContent=`重新识别未完成：${error.message}`;}
   finally{const message=el('financeMessage').textContent;await releaseOcrWorker();state.busy=false;if(apiIdentity(record)!==previousIdentity)void hydrateApiVerification();render();showFinanceMessage(message||'补充识别完成，请查看票面核对');}
@@ -3780,6 +4123,12 @@ function updateBatchExport() {
   el('batchExportHint').textContent = pdf && excel
     ? desktop ? '将依次打开 PDF 和 Excel 的保存窗口。' : '将下载一个 ZIP，内含独立的 PDF 和 Excel。'
     : pdf ? '将直接导出合并 PDF。' : excel ? '将直接导出 Excel 明细。' : '请选择至少一种格式。';
+  const unavailable = state.records.filter(record => !hasExportablePage(record)).length;
+  const missing = financeRecords().filter(record => !isFinanceAttachment(record) && !Number.isFinite(record.amount)).length;
+  const excluded = financeRecords().filter(record => !isFinanceAttachment(record) && !record.included && Number.isFinite(record.amount));
+  if (excluded.length) el('batchExportHint').textContent += ' 另有 ' + excluded.length + ' 条已有金额但未计入报销。';
+  if (pdf && unavailable) el('batchExportHint').textContent += ' 有 ' + unavailable + ' 条缺少原件，无法合入 PDF。';
+  if (missing) el('batchExportHint').textContent += ' 有 ' + missing + ' 条缺少金额，未计入合计。';
 }
 
 async function exportBatch(formats, workbookSnapshot) {
@@ -3988,7 +4337,7 @@ function clearAll() {
   deletedPages.length = 0;
   dismissDeleteNotice();
   dismissImportNotice();
-  state.files.forEach(item => item.pdfDoc?.destroy?.());
+  releasePdfDocuments(state.files);
   state.files = [];
   state.records = [];
   state.units = [];
@@ -4087,9 +4436,7 @@ async function restoreLocalDraft() {
       if (!state.units.some(unit => unit.fileId === item.id) && !deletedPages.some(deletion => deletionUsesFile(deletion, item.id))) continue;
       try {
         const bytes = stored.pdfBytes ? new Uint8Array(stored.pdfBytes) : new Uint8Array(await file.arrayBuffer());
-        const task = pdfjsLib.getDocument({ data: bytes.slice(), cMapUrl: new URL('./vendor/cmaps/', import.meta.url).href, cMapPacked: true,
-          standardFontDataUrl: new URL('./vendor/standard_fonts/', import.meta.url).href, wasmUrl: new URL('./vendor/wasm/', import.meta.url).href, useSystemFonts: true });
-        item.pdfDoc = await withTimeout(task.promise, 20000, '恢复票面超时', () => task.destroy());
+        item.pdfDoc = await openLocalPdf(bytes, '恢复票面超时');
         item.pdfBytes = bytes;
       } catch {
         item.status = '草稿票面恢复失败 · 可重试读取';
@@ -4118,7 +4465,7 @@ async function restoreLocalDraft() {
     setDraftStatus('本地草稿不可用；本次操作请及时导出');
   } finally {
     state.restoring = false;
-    render();
+    render(false);
   }
 }
 
@@ -4145,11 +4492,14 @@ function renderActivity(prefix, activity, title, summary, canOpen) {
   panel.classList.toggle('activity-complete', Boolean(activity && !activity.running));
   if(!activity)return;
   el(prefix+'Heading').textContent=title;
-  el(prefix+'Count').textContent=activity.done+' / '+activity.total;
+  const pages = activity.running && activity.pageTotal > 1 && activity.done < activity.total;
+  const detail = pages ? activity.pageDone+' / '+activity.pageTotal+' 页' : '';
+  el(prefix+'Count').textContent = pages && activity.total === 1 ? detail : activity.done+' / '+activity.total;
   const meter=el(prefix+'Meter');
-  meter.max=activity.total;
-  meter.value=activity.done;
-  meter.setAttribute('aria-valuetext',activity.done+' 项已处理，共 '+activity.total+' 项');
+  const part = pages ? activity.pageDone / activity.pageTotal : 0;
+  meter.max = activity.total;
+  meter.value = Math.min(activity.total, activity.done + part);
+  meter.setAttribute('aria-valuetext', pages ? detail : activity.done+' 项已处理，共 '+activity.total+' 项');
   const stage=el(prefix+'Stage');
   stage.hidden=!activity.running;
   stage.textContent=activity.stage;
@@ -4174,10 +4524,11 @@ function dismissImportNotice() {
 
 function renderImportActivity() {
   const a=importActivity;
-  const title=a?.running?'正在识别文件':'识别结束';
+  const title=a?.running ? (a.pageTotal > 1 && a.total === 1 ? '正在识别票面' : '正在识别文件') : '识别结束';
   const summary=a ? ['已识别 '+a.recognized+' 条','待核对 '+a.review+' 条',a.attachments?'附件 '+a.attachments+' 条':'',a.duplicates?'去重 '+a.duplicates+' 张':'',a.failed?'读取失败 '+a.failed+' 个':''].filter(Boolean).join(' · ') : '';
-  renderActivity('recognition',a,title,summary,a&&state.units.some(unit=>unit.fileId===a.latestId));
-  renderActivity('financeImport',a,title,summary,a&&financeRecords().some(record=>record.fileId===a.latestId));
+  const description = a?.running && a.pageTotal > 1 ? '完成整份文件后合并同票并计入合计' : summary;
+  renderActivity('recognition',a,title,description,a&&state.units.some(unit=>unit.fileId===a.latestId));
+  renderActivity('financeImport',a,title,description,a&&financeRecords().some(record=>record.fileId===a.latestId));
   if(a){el('progressWrap').hidden=true;el('financeProgress').hidden=true;}
 }
 

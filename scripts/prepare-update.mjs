@@ -2,6 +2,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
+import {createDelta} from './delta.mjs';
 const installer=path.resolve(process.argv[2]||'');
 if(!process.argv[2]||!installer.endsWith('.exe'))throw new Error('Pass the signed NSIS installer path');
 const config=JSON.parse(await fs.readFile(new URL('../src-tauri/tauri.conf.json',import.meta.url),'utf8'));
@@ -15,6 +16,21 @@ await fs.copyFile(installer,new URL(name,output));
 await fs.copyFile(installer+'.sig',new URL(name+'.sig',output));
 const notes=process.argv[3] ? await fs.readFile(process.argv[3],'utf8') : '票据台更新，详情请查看 Release 说明。';
 const manifest={version:config.version,notes,pub_date:new Date().toISOString(),platforms:{'windows-x86_64':{signature,url:`https://github.com/Sunnymark7/invoice-desk/releases/download/v${config.version}/${name}`}}};
+const sha256 = data => createHash('sha256').update(data).digest('hex');
+let hashes = sha256(bytes)+'  '+name+'\n';
+const [from, previousExe] = process.argv.slice(4);
+if (from || previousExe) {
+  if (!/^\d+\.\d+\.\d+$/.test(from) || !previousExe || from === config.version) throw new Error('Pass previous version and installed executable');
+  const base = await fs.readFile(previousExe);
+  const patch = createDelta(base, bytes);
+  if (patch.length < bytes.length * 0.9) {
+    const filename = name + '.from-' + from + '.delta';
+    await fs.writeFile(new URL(filename, output), patch);
+    manifest.deltas = {[from]: {baseSha256: sha256(base), sha256: sha256(patch), size: patch.length}};
+    hashes += sha256(patch)+'  '+filename+'\n';
+    console.log('Delta checked:', from, patch.length, 'bytes vs full', bytes.length);
+  } else console.warn('No useful delta, publishing full update only');
+}
 await fs.writeFile(new URL('latest.json',output),JSON.stringify(manifest,null,2)+'\n');
-await fs.writeFile(new URL('SHA256.txt',output),createHash('sha256').update(bytes).digest('hex')+'  '+name+'\n');
-console.log(`Prepared local release v${config.version}; no upload performed.`);
+await fs.writeFile(new URL('SHA256.txt',output),hashes);
+console.log('Prepared local release v'+config.version);
