@@ -195,6 +195,13 @@ export function mountVisitors(doc, config, location, desktop = false) {
       recorded = day; failures = 0;
       remember(day, count); display('ready');
     } catch {
+      // A failed visit submission can still leave the read-only daily tally available.
+      if (recorded !== day && !entries.has(day) && failures === 0 && day === usageDay()) {
+        try {
+          const count = await fetchVisitors(config, fetch, day, false);
+          if (day === usageDay()) remember(day,count);
+        } catch { /* Preserve a missing reading instead of reporting zero. */ }
+      }
       display('error');
       const delay = [5000,30000,120000][failures++];
       if (delay) timer = setTimeout(() => { if (!doc.hidden) void load(); }, delay);

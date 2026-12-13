@@ -2058,3 +2058,23 @@ body.has-files #resultsPanel::after{opacity:.055;z-index:-1}
 
 #guideTopics{max-height:clamp(350px,56vh,416px);overflow:auto;scrollbar-width:thin}
 @media(max-height:715px){#guideTopics{gap:3px;padding-block:10px}#guideTopics button{min-height:44px}}
+
+/* Breathe on the outline only. Text and hit targets stay still. */
+#feedbackButton,#guideFeedback{position:relative;color:#075f56}
+#feedbackButton{border-color:#a2d6c9;background:#edf9f5}
+#guideFeedback{background:#edf9f5}
+#feedbackButton:hover,#guideFeedback:hover{background:#daf3eb}
+@media (prefers-reduced-motion:no-preference) and (forced-colors:none){
+  body:not(:has(dialog[open])) #feedbackButton:not(:hover,:focus,:active)::after,
+  body:not(:has(#feedbackDialog[open])) #guideFeedback:not(:hover,:focus,:active)::after{
+    content:"";
+    position:absolute;
+    inset:-1px;
+    pointer-events:none;
+    border:1px solid #159985;
+    border-radius:inherit;
+    box-shadow:0 0 0 3px #1dbda42a,0 0 10px 1px #0f9e8540;
+    animation:wall-breathe 3.4s ease-in-out infinite;
+  }
+}
+@keyframes wall-breathe{0%,100%{opacity:.08}50%{opacity:.94}}
