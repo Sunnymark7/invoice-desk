@@ -1,7 +1,8 @@
-// Site owner approved this service and access-data transmission on 2026-11-28.
+// Shared web and desktop counter. Each Beijing calendar day has its own public path.
 export const usageConfig = Object.freeze({
   enabled: true,
   origin: 'https://sunnymark7.github.io',
   path: '/invoice-desk/',
-  endpoint: 'https://cdn.busuanzi.cc/api.php'
+  endpoint: 'https://busuanzi.9420.ltd/api',
+  firstDay: '2026-12-13'
 });

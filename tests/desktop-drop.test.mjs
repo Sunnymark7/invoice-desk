@@ -14,6 +14,9 @@ test('native window drops become local File objects and cancelled drags import n
   });
   vm.runInContext(fs.readFileSync(new URL('../dist/desktop.js', import.meta.url), 'utf8'), context);
   const batches = [], hovered = [];
+  await context.window.invoiceDesktop.onFilesDropped(files => batches.push(files), () => {}, error => { throw error; }, () => false);
+  await handleDrop({ payload: { type: 'drop', paths: ['/test/feedback.png'] } });
+  assert.equal(invoked.length, 0, 'feedback attachments must never become invoices');
   await context.window.invoiceDesktop.onFilesDropped(files => batches.push(files), active => hovered.push(active), error => { throw error; });
   await handleDrop({ payload: { type: 'enter', paths: ['/test/a.pdf'] } });
   await handleDrop({ payload: { type: 'leave' } });

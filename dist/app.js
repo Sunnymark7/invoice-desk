@@ -6,7 +6,7 @@ import { createScanReader } from './ocr-client.js?v=20261213-v0410';
 import { clipboardFiles, isTextPasteTarget } from './import-clipboard.js?v=20261125-finance-page';
 import { auditInvoices } from './audit-plugin.js?v=20261213-v0410';
 import { makeWorkbook, zip } from './workbook.js?v=20261130-v045';
-import { createTour, tourSeen, markTourSeen } from './tour.js?v=20261130-v047';
+import { createGuide, createTour, tourPlan, tourSeen, markTourSeen } from './tour.js?v=20261213-v0411';
 import { createTourFiles } from './tour-demo.js?v=20261130-v047';
 import { createMileageScanner } from './mileage-scan.js?v=20261213-v0410';
 import { hasMileageLabel, isMileageRecord, mileageCents, mileageFields, parseKilometres, parseMileageText } from './mileage.js?v=20261213-v0410';
@@ -160,7 +160,7 @@ el('previewBuyerCheckButton').addEventListener('click', () => {
   if (recordId) openBuyerCheck('check', false, recordId);
 });
 let fileDragDepth = 0;
-function setWindowFileHover(active) { el('windowDropHint').hidden = !active; }
+function setWindowFileHover(active) { el('windowDropHint').hidden = !active || el('feedbackDialog').open; }
 function isFileDrag(event) { return [...(event.dataTransfer?.types || [])].includes('Files'); }
 document.addEventListener('dragenter', event => {
   if (!isFileDrag(event) || window.invoiceDesktop?.nativeDrops) return;
@@ -168,7 +168,7 @@ document.addEventListener('dragenter', event => {
 });
 document.addEventListener('dragover', event => {
   if (!isFileDrag(event) || window.invoiceDesktop?.nativeDrops) return;
-  event.preventDefault(); event.dataTransfer.dropEffect = 'copy';
+  event.preventDefault(); event.dataTransfer.dropEffect = el('feedbackDialog').open ? 'none' : 'copy';
 });
 document.addEventListener('dragleave', event => {
   if (!isFileDrag(event) || window.invoiceDesktop?.nativeDrops) return;
@@ -183,7 +183,7 @@ document.addEventListener('drop', event => {
 window.addEventListener('blur', () => { fileDragDepth = 0; setWindowFileHover(false); });
 if (window.invoiceDesktop?.onFilesDropped) {
   window.invoiceDesktop.onFilesDropped(files => addFiles(files), setWindowFileHover,
-    error => toast(`拖入文件失败：${error.message || error}`)).catch(error => {
+    error => toast(`拖入文件失败：${error.message || error}`), () => !el('feedbackDialog').open).catch(error => {
       console.warn('native file drop', error);
       toast('窗口拖入暂不可用，可点击导入区域选择文件');
     });
@@ -381,7 +381,7 @@ el('confirmBuyerExportButton').addEventListener('click', () => {
   el('buyerCheckDialog').close();
   if(tourDemo){
     tour?.advance('delivery','done');
-    return toast('示例已完成导出预演');
+    return;
   }
   if (action.kind === 'pdf') mergePdfs(action.selectedOnly);
   else if (action.kind === 'xlsx') exportDetailsWorkbook(action.workbookSnapshot);
@@ -456,25 +456,41 @@ el('financeImportLatest').addEventListener('click',()=>{
   if(record)inspectFinanceResult(record.id);
 });
 el('verificationLatest').addEventListener('click',()=>inspectFinanceResult(verificationActivity?.latestId));
-el('featureGuideButton').addEventListener('click',()=>el('featureGuideDialog').showModal());
-el('featureGuideClose').addEventListener('click',()=>el('featureGuideDialog').close());
-el('replayTourButton').addEventListener('click',()=>{el('featureGuideDialog').close();openTourWorkspace(el('featureGuideButton'));});
-el('startTourButton').addEventListener('click',()=>openTourWorkspace(el('startTourButton')));
-let tourReturnFocus;
+const canPractice = () => !tourDemo && !isLocked() && !previewDirty && !financeDirty && !el('tourWorkspace').open;
+const showGuide = createGuide(openTourWorkspace, canPractice);
+for (const id of ['startTourButton','featureGuideButton','financeGuideButton']) {
+  el(id).addEventListener('click',()=>showGuide(el(id), id==='financeGuideButton' ? 'finance' : 'quick'));
+}
+let tourReturnFocus, tourReturnTopic;
+el('tourLoadingClose').addEventListener('click',()=>el('tourWorkspace').close());
 el('tourWorkspace').addEventListener('close',()=>{
   el('tourFrame').removeAttribute('src');
   markTourSeen();
-  tourReturnFocus?.focus({preventScroll:true});
-  tourReturnFocus=null;
+  if (tourReturnTopic) showGuide(tourReturnFocus,tourReturnTopic);
+  else tourReturnFocus?.focus({preventScroll:true});
+  tourReturnFocus=tourReturnTopic=null;
 });
 window.addEventListener('message',event=>{
-  if(event.origin===window.location.origin && event.source===el('tourFrame').contentWindow && event.data==='invoice-tour:finish')el('tourWorkspace').close();
+  if(event.origin!==window.location.origin || event.source!==el('tourFrame').contentWindow || !el('tourWorkspace').open)return;
+  if(event.data==='invoice-tour:ready'){
+    el('tourLoading').hidden=true;
+    el('tourFrame').classList.add('is-ready');
+    el('tourFrame').focus({preventScroll:true});
+    return;
+  }
+  if(event.data?.type==='invoice-tour:menu') tourReturnTopic=tourPlan(event.data.topic).key;
+  else if(event.data!=='invoice-tour:finish')return;
+  el('tourWorkspace').close();
 });
 
-function openTourWorkspace(returnFocus){
-  if(tourDemo||isLocked()||previewDirty||financeDirty||el('tourWorkspace').open)return;
+function openTourWorkspace(returnFocus,key){
+  if(!canPractice())return;
   tourReturnFocus=returnFocus;
-  el('tourFrame').src=window.invoiceDesktop?'?tour=demo&platform=desktop':'?tour=demo';
+  el('tourLoading').hidden=false;
+  el('tourFrame').classList.remove('is-ready');
+  const params = new URLSearchParams({tour:'demo',lesson:tourPlan(key).key});
+  if(window.invoiceDesktop)params.set('platform','desktop');
+  el('tourFrame').src='?'+params;
   el('tourWorkspace').showModal();
 }
 
@@ -621,6 +637,7 @@ el('editPageSelect').addEventListener('change', () => {
 });
 
 async function addFiles(fileList, sampleTexts = null) {
+  if(el('feedbackDialog').open)return;
   if(tourDemo&&!sampleTexts)return toast('引导中仅使用虚拟发票');
   if(!tourDemo&&el('tourWorkspace').open)return toast('请先退出操作引导');
   if (isLocked()) return toast('正在处理当前批次，请稍候再添加');
@@ -702,7 +719,10 @@ async function addFiles(fileList, sampleTexts = null) {
   if(state.activeView==='finance')void hydrateApiVerification();
   render();
   fileInput.value = '';
-  tour?.advance('import',state.units.length?'preview':state.records.length?'export':'import');
+  if (tourDemo && state.units.length) {
+    dismissImportNotice();
+    tour?.examplesReady();
+  }
   const review = state.records.filter(record => record.status === 'review').length;
   const duplicates = state.duplicatePages;
   const note = `${duplicates ? `，排除 ${duplicates} 张重复发票` : ''}`;
@@ -710,7 +730,7 @@ async function addFiles(fileList, sampleTexts = null) {
 }
 
 function handleFilePaste(event) {
-  if(event.defaultPrevented||isTextPasteTarget(event.target))return;
+  if(el('feedbackDialog').open||event.defaultPrevented||isTextPasteTarget(event.target))return;
   const files=clipboardFiles(event.clipboardData);
   if(!files.length)return;
   event.preventDefault();
@@ -1954,6 +1974,7 @@ function renderBatchSurface() {
   const hasFiles = state.records.length > 0 || (state.busy && state.files.length > 0);
   el('uploadPanel').hidden = hasFiles;
   el('startTourButton').hidden = hasFiles;
+  el('feedbackButton').hidden = hasFiles;
   el('resultsPanel').hidden = !hasFiles;
   el('batchTools').hidden = !hasFiles;
   const header = el('appHeader');
@@ -2145,7 +2166,7 @@ function addDeletionHistory(entry) {
   deletedPages.push(entry);
   visibleDeletion = entry;
   clearTimeout(deleteNoticeTimer);
-  deleteNoticeTimer = setTimeout(dismissDeleteNotice, batchNoticeDuration);
+  if (!tourDemo) deleteNoticeTimer = setTimeout(dismissDeleteNotice, batchNoticeDuration);
 }
 
 function dismissDeleteNotice() {
@@ -2793,7 +2814,7 @@ function openEdit(id, selectedPage = null) {
   el('editPreviewTitle').textContent = `${record.source}${record.page ? ` · 第 ${record.page} 页` : ''}`;
   el('editPreviewLoading').textContent = '正在生成票面…';
   el('editPreviewLoading').hidden = false;
-  el('editStatusHint').textContent = record.reviewReason || (record.pages?.length > 1 ? `此发票共 ${record.pages.length} 页，金额只计算一次。` : '对照票面修改信息，保存后更新合计。');
+  el('editStatusHint').textContent = record.reviewReason || (record.pages?.length > 1 ? `共 ${record.pages.length} 页，金额只计一次。` : '');
   const pageSelect = el('editPageSelect');
   pageSelect.innerHTML = (record.pages || [record.page]).map(page => `<option value="${page}">第 ${page} 页</option>`).join('');
   pageSelect.value = String(record.pages?.includes(selectedPage) ? selectedPage : record.page);
@@ -3004,6 +3025,10 @@ function savePreview(next) {
     const index = units.findIndex(item => item.id === unit.id);
     const nextUnit = units.slice(index + 1).find(item => item.recordId !== record.id);
     if (nextUnit) return openPreview(nextUnit.id);
+  }
+  if (tourDemo && tourPlan(routeParams.get('lesson')).key==='quick') {
+    closePreview();
+    return;
   }
   toast(isMileageRecord(record) && !record.included ? '已保存，核对前不计入补贴' : '已保存人工核对结果，合计已更新');
   tour?.advance('save','previewClose');
@@ -3310,7 +3335,7 @@ function openFinance() {
   void hydrateApiVerification();
   renderFinance(); loadFinanceForm();
   el('financeTitle').focus({preventScroll:true});
-  tour?.advance('finance','financeFilter');
+  tour?.advance('finance',el('financeNextButton').disabled?'financeFilter':'financeNext');
 }
 
 function closeFinance() {
@@ -3326,7 +3351,7 @@ function setFinanceView(show, navigate=true) {
   el('financePage').hidden=!show;el('reviewView').hidden=show;
   document.body?.classList.toggle('finance-active',show);
   document.title=show?'财务审查 · 票据台':'票据台';
-  if(navigate && (window.location.hash==='#finance')!==show)window.history.pushState(null,'',show?'#finance':window.location.pathname+window.location.search);
+  if(navigate && !tourDemo && (window.location.hash==='#finance')!==show)window.history.pushState(null,'',show?'#finance':window.location.pathname+window.location.search);
   if(!show){financePreviewState.renderKey='';financeRenderRevision++;canvasTasks.get(el('financeCanvas'))?.task?.cancel();canvasTasks.delete(el('financeCanvas'));}
 }
 
@@ -3393,6 +3418,7 @@ function stepFinance(direction) {
   if(index<0||!next)return;
   financeRecordId=next.id;renderFinance();loadFinanceForm();
   revealCurrentFinanceRecord();
+  tour?.advance('financeNext','financeFilter');
 }
 
 function inspectFinanceResult(id) {
@@ -3984,7 +4010,7 @@ function openBuyerCheck(kind, selectedOnly = false, recordId = '', formats = nul
   el('buyerCheckTitle').textContent = kind === 'check' ? '发票抬头检查' : '导出前 · 检查发票抬头';
   const exportButton = el('confirmBuyerExportButton');
   exportButton.hidden = kind === 'check';
-  exportButton.textContent = kind === 'batch' ? '确认并导出' : kind === 'xlsx' ? '确认并导出 Excel' : selectedOnly ? '确认并导出选中 PDF' : '确认并导出整批 PDF';
+  exportButton.textContent = tourDemo ? '完成演练' : kind === 'batch' ? '确认并导出' : kind === 'xlsx' ? '确认并导出 Excel' : selectedOnly ? '确认并导出选中 PDF' : '确认并导出整批 PDF';
   renderBuyerCheck();
   el('buyerCheckDialog').showModal();
   el('buyerCheckList').scrollTop = 0;
@@ -4112,7 +4138,7 @@ function openBatchExport() {
   el('batchExcel').checked = true;
   updateBatchExport();
   el('batchExportDialog').showModal();
-  tour?.advance('export','formats');
+  tour?.advance('export',tourPlan(routeParams.get('lesson')).key==='quick'?'confirm':'formats');
 }
 
 function updateBatchExport() {
@@ -4556,7 +4582,7 @@ function toast(message) {
 
 async function prepareDesktopUpdate() {
   if(el('tourWorkspace').open)throw new Error('请先退出操作引导');
-  if (isLocked() || previewDirty || financeDirty || ['previewDialog','editDialog','buyerCheckDialog','detailsDialog','batchExportDialog','financeVerificationDialog','financeApiDialog','financeToolsDialog','featureGuideDialog','tourWorkspace'].some(id => el(id).open)) {
+  if (isLocked() || previewDirty || financeDirty || ['previewDialog','editDialog','buyerCheckDialog','detailsDialog','batchExportDialog','financeVerificationDialog','financeApiDialog','financeToolsDialog','featureGuideDialog','feedbackDialog','tourWorkspace'].some(id => el(id).open)) {
     throw new Error('请先保存修改、关闭核对窗口，并等待识别或导出结束');
   }
   state.updating = true;
@@ -4585,32 +4611,64 @@ if(tourDemo){
   document.querySelector('.landing-drop-copy').textContent='演练使用两张虚拟发票和一份行程附件';
   dropZone.textContent='加载虚拟发票';
   dropZone.setAttribute('aria-label',dropZone.textContent);
+  const plan = tourPlan(routeParams.get('lesson'));
   tour = createTour({
-    import:{target:()=>dropZone,title:'导入示例票据',message:'点击加载。识别进度和最近完成的票据会实时显示。正式批次支持文件选择、拖放和粘贴图片。'},
-    preview:{target:()=>document.querySelector('[data-unit-preview]'),title:'查看发票原件',message:'点击缩略图查看原件。预览两侧可以切换票面，右侧列出金额、日期、抬头和发票号码。'},
-    rotate:{target:()=>el('rotatePreviewButton'),title:'旋转、缩放和拖动',message:'点击左转 90°。也可以滚轮缩放、拖动票面，查看小字。'},
-    save:{target:()=>el('previewEditButton'),title:'确认识别结果',message:'核对金额、日期和抬头。可以编辑有误的字段，确认后点击保存。'},
-    previewClose:{target:()=>el('closePreviewButton'),title:'返回批次列表',message:'关闭预览，继续整理本批票据。'},
-    sort:{target:()=>el('sortModeSelect'),title:'安排合并顺序',message:'默认保留导入顺序。可以试一下开票时间或凭证配对，也可以直接拖动卡片。',pass:()=>tour.advance('sort','delete'),passLabel:'保持导入顺序'},
-    delete:{target:()=>document.querySelector('[data-unit-delete]'),title:'删除票面的一页',message:'点击票面右上角的 × 可删除单页。若要用另一个文件替换整张票据，可使用卡片上的「替换」。',pass:()=>tour.advance('delete','details')},
-    undo:{target:()=>el('undoPageDeleteButton'),title:'撤销刚才的删除',message:'点击撤销，把票面放回原来的位置。提示收起后可用 Ctrl+Z 撤销。',pass:()=>tour.advance('undo','details'),passLabel:'继续演练'},
-    details:{target:()=>el('exportButton'),title:'查看报销明细',message:'打开明细查看金额、合并 PDF 页码和发票抬头。附件单独列出，金额不会计入合计。'},
-    submission:{target:()=>el('detailsSubmissionView'),title:'预览提交版表格',message:'点击切换，检查 Excel 列顺序、报销金额和对应的 PDF 页码。'},
-    detailsClose:{target:()=>el('closeDetailsButton'),title:'关闭明细',message:'核对视图里可以按需复制明细。关闭后继续查看财务审查。'},
-    finance:{target:()=>el('financeButton'),title:'查看财务审查',message:'进入财务页面。可以并排查看原件、票种、税率、票面税额和抵扣状态。'},
-    financeFilter:{target:()=>el('financeFilter'),title:'按票种或状态筛选',message:'可选专票、普票或附件。桌面版配置查验密钥后，可以对真实发票批量查验。',pass:()=>tour.advance('financeFilter','financeBack')},
-    financeBack:{target:()=>el('closeFinanceButton'),title:'返回票据整理',message:'返回工作区继续导出演练。'},
-    export:{target:()=>el('mergeButton'),title:'导出报销资料',message:'点击打开统一导出窗口。PDF 会按当前页面顺序合并。'},
-    formats:{target:()=>el('batchFormats'),title:'选择 PDF、Excel 或两者',message:'试着勾选需要的格式。下面会说明保存方式。',pass:()=>tour.advance('formats','confirm'),passLabel:'保留当前选择'},
-    confirm:{target:()=>el('batchExportContinue'),title:'导出前核对抬头',message:'点击继续，检查单独列出的购买方和需要补核对的发票。'},
-    delivery:{target:()=>el('confirmBuyerExportButton'),title:'完成导出预演',message:'确认后即可完成演练。在正式批次中，这一步会保存你选择的文件。'},
-    done:{target:()=>null,title:'演练完成',message:'现在可以返回正式工作区，之后也可以从「功能说明」重新练习。',pass:()=>tour.finishFrom('done'),passLabel:'返回工作区'}
-  },()=> 'import',()=>{
+    prepare:{target:()=>null,title:'准备虚拟票据',message:'正在加载两张发票和一份行程附件。',pass:()=>loadTourExamples(),passLabel:'重新加载'},
+    import:{target:()=>dropZone,title:'先体验一次报销',message:'用两张虚拟发票和一份附件练习报销。',action:'点击「加载虚拟发票」'},
+    preview:{target:()=>document.querySelector('[data-unit-preview]'),title:'对照原件找出识别偏差',message:'打开票面后，左侧看原件，右侧看识别出的金额、日期和购买方。',action:'点击发票缩略图'},
+    rotate:{target:()=>el('rotatePreviewButton'),title:'看清方向不正的票面',message:'旋转只改变预览方向，不会改动原文件。滚轮可放大查看小字。',action:'点击「左转 90°」'},
+    save:{target:()=>el('previewEditButton'),title:'核对报销金额',message:'比较原件与右侧金额。保存后，本批报销合计会同步更新。',action:'核对后点「确认并保存」'},
+    previewClose:{target:()=>el('closePreviewButton'),title:'核对结果已保存',message:'返回列表就能看到这张发票的核对状态，其他票据仍可继续处理。',action:'点击右上角的 ×'},
+    sort:{target:()=>el('sortModeSelect'),title:'决定 PDF 的页序',message:'导入顺序就是默认页序。按日期、金额或类型排序后，合并顺序也会改变。',action:'选择排序方式，或保留原顺序',pass:()=>tour.advance('sort','delete'),passLabel:'保持导入顺序'},
+    delete:{target:()=>document.querySelector('[data-unit-delete]'),title:'移除多余的一页',message:'只删除当前页，保留同一文件的其他页。整张发票有误时可以用「替换」。',action:'点击缩略图右上角的 ×',pass:()=>tour.advance('delete','details')},
+    undo:{target:()=>el('undoPageDeleteButton'),title:'恢复刚刚删除的票面',message:'撤销后，票面回到原位置，报销合计也会恢复。',action:'点击「撤销删除」或按 Ctrl+Z'},
+    details:{target:()=>el('exportButton'),title:'查看报销明细',message:'一张发票对应一条明细。附件会单独列出，不计入报销合计。',action:'点击「查看明细」'},
+    submission:{target:()=>el('detailsSubmissionView'),title:'检查提交给财务的表格',message:'核对视图可以选行复制。切换到提交版，可提前看到 Excel 的列顺序和 PDF 页码。',action:'点击「提交版预览」'},
+    detailsClose:{target:()=>el('closeDetailsButton'),title:'按页码找到发票',message:'核对开票日期、报销金额和页码。表格和原件可以逐项对照。',action:'点击右上角的 × 返回列表'},
+    finance:{target:()=>el('financeButton'),title:'检查票种与税额',message:'进入财务审查后，可对照原件查看专票、普票和附件，逐张处理。',action:'点击「财务审查」'},
+    financeNext:{target:()=>el('financeNextButton'),title:'对照原件连续审查',message:'核对右侧金额和税额。实际审查中，修改后可保存并转到下一张。',action:'点击「下一张」查看另一份凭证'},
+    financeFilter:{target:()=>el('financeFilter'),title:'只看需要处理的票据',message:'筛选能快速找出专票或待核对项。桌面版批量查验仍会检查整批可查发票。',action:'选择票种或状态',pass:()=>tour.advance('financeFilter','financeBack')},
+    financeBack:{target:()=>el('closeFinanceButton'),title:'审查后继续整理',message:'返回时保留这批票据。财务 Excel 和报销明细可分别导出。',action:'点击「票据整理」'},
+    export:{target:()=>el('mergeButton'),title:'生成整批报销资料',message:'合并 PDF 保留原件和附件，Excel 明细列出金额和对应页码。',action:'点击「导出报销资料」'},
+    formats:{target:()=>el('batchFormats'),title:'选择需要的文件',message:'可以单独导出一份文件。两项都选时，网页版下载 ZIP，桌面版分别保存。',action:'勾选格式，或保留两项',pass:()=>tour.advance('formats','confirm'),passLabel:'保留当前选择'},
+    confirm:{target:()=>el('batchExportContinue'),title:'导出前检查抬头',message:'选好 PDF 或 Excel 后，系统会按购买方和税号分组，便于发现开错抬头的发票。',action:'点击「继续核对」'},
+    delivery:{target:()=>el('confirmBuyerExportButton'),title:'确认费用归属',message:'核对各组购买方，尤其留意待核对的票据。演练不会下载文件。',action:'点击「完成演练」'},
+    done:{target:()=>null,title:plan.title+'已完成',message:'退出后会清除练习票据。',pass:()=>tour.finishFrom('done'),passLabel:'返回原页面'}
+  },plan,toMenu=>{
     if(window.parent===window)window.location.replace(window.location.pathname);
-    else window.parent.postMessage('invoice-tour:finish',window.location.origin);
+    else window.parent.postMessage(toMenu ? {type:'invoice-tour:menu',topic:plan.key} : 'invoice-tour:finish',window.location.origin);
+  },previous=>{
+    // Back only operates inside the isolated sample document.
+    if(previous==='import') return window.location.reload();
+    const preview = ['rotate','save','previewClose'].includes(previous);
+    const details = ['submission','detailsClose'].includes(previous);
+    const finance = ['financeNext','financeFilter','financeBack'].includes(previous);
+    const formats = ['formats','confirm'].includes(previous);
+    if(el('buyerCheckDialog').open) el('buyerCheckDialog').close();
+    if(el('previewDialog').open && !preview) {resetPreviewForm(); closePreview();}
+    if(el('detailsDialog').open && !details) el('detailsDialog').close();
+    if(el('batchExportDialog').open && !formats) el('batchExportDialog').close();
+    if(state.activeView==='finance' && !finance) closeFinance();
+    if(previous==='delete' && deletedPages.length) undoPageDelete();
+    if(preview && !el('previewDialog').open) void openPreview(state.units[0].id);
+    if(details) {
+      if(!el('detailsDialog').open) openDetails();
+      setDetailsView(previous==='detailsClose');
+    }
+    if(finance) {
+      if(previous==='financeNext')financeRecordId=financeRecords()[0]?.id;
+      openFinance();
+    }
+    if(formats && !el('batchExportDialog').open) openBatchExport();
   });
 }
 applyViewScale(viewScale, false);
 render();
-if(tourDemo)tour.start();
-else restoreLocalDraft().then(()=>{syncFinanceRoute();if(!tourSeen())openTourWorkspace();});
+if(tourDemo) {
+  tour.start();
+  if (window.parent!==window) window.parent.postMessage('invoice-tour:ready',window.location.origin);
+  if (tourPlan(routeParams.get('lesson')).steps[0] !== 'import') void loadTourExamples();
+} else restoreLocalDraft().then(()=>{
+  syncFinanceRoute();
+  if(!tourSeen() && !state.files.length && !document.querySelector('dialog[open]')) showGuide(el('startTourButton'),'quick',true);
+});

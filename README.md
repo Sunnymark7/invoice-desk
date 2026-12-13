@@ -2,10 +2,18 @@
   <img src="dist/assets/yuansi-brand.png" width="420" alt="Ysneuro 元思科技">
   <h1>票据台 · Ysneuro</h1>
   <p>把零散票据整理成一份可核对、可追溯的报销材料。</p>
-  <p><a href="https://sunnymark7.github.io/invoice-desk/">打开网页版</a> · <a href="https://github.com/Sunnymark7/invoice-desk/releases/tag/v0.4.10">下载 Windows 版</a> · <a href="docs/known-issues.md">已知问题</a></p>
+  <p><a href="https://sunnymark7.github.io/invoice-desk/">打开网页版</a> · <a href="https://github.com/Sunnymark7/invoice-desk/releases/tag/v0.4.11">下载 Windows 版</a> · <a href="docs/known-issues.md">已知问题</a></p>
 </div>
 
 票据在本机解析，支持 **PDF、OFD、JPG、PNG、WebP**。浏览器打开即可使用，也提供 Windows 桌面版。当前发布者标识为 **Ysneuro**。
+
+首次使用时可选 **6 步快速上手**，也可直接导入自己的票据。在首页右上角「操作引导」或工作区「功能说明」中选择专项练习或完整演练。练习只用虚拟票据，退出后返回原页面。
+
+## 公开建议墙
+
+在首页或「功能说明」打开「建议墙」，免登录留言、查看进度和开发者回复。每条可附 3 张截图。
+
+**所有人都能看到发布的内容。** 截图请先遮挡敏感信息，勿上传原票、密钥或联系方式。建议墙使用独立的 Cloudflare 服务，不自动带入当前票据。详见 [查看与回复留言](docs/suggestions.md)。
 
 ## 从导入到导出
 
@@ -76,7 +84,7 @@ Windows 桌面版支持 **柠檬云 API 查验**。新版财务审查在顶部�
 
 ## Windows 下载与更新
 
-首次安装可在网页版右上角或 [Windows v0.4.10](https://github.com/Sunnymark7/invoice-desk/releases/tag/v0.4.10) 下载安装包。已安装支持自动更新的版本时，启动后会检查已签名的新版。
+首次安装可在网页版右上角或 [Windows v0.4.11](https://github.com/Sunnymark7/invoice-desk/releases/tag/v0.4.11) 下载安装包。已安装支持自动更新的版本时，启动后会检查已签名的新版。
 
 - 每次启动桌面版都会检查更新；没有更新时右上角只显示版本号，有更新则弹窗提示。正在核对票据时，提示会等核对窗口关闭后再出现。
 - 安装器使用 Ysneuro Logo，软件图标保持原样。首次安装优先选择可用的本机 D 盘：`D:\Ysneuro\InvoiceDesk`；没有可用 D 盘时使用当前用户的默认目录。升级保留原安装路径，也可手动选择。
@@ -98,7 +106,7 @@ Windows 桌面版支持 **柠檬云 API 查验**。新版财务审查在顶部�
 
 新版标签页之间增加草稿版本检查，遇到冲突会阻止覆盖并提示先导出本页修改。更新后请刷新所有旧标签页，让保护在各窗口生效。
 
-网页与桌面端使用同一“今日访客”计数，由不蒜子按访问 IP 和站点地址估算，不上传票据。本机网页预览不参与统计。
+点击右上角「今日访客」查看近 7 天或 30 天的趋势。网页与桌面端共用 [soxft/busuanzi](https://github.com/soxft/busuanzi) 统计，按北京时间分日，服务端根据 IP 和浏览器信息估算人数。访问请求包含固定的公开站点路径和日期，不含票据、查询参数或文件名。跨设备可能重复计数。本地网页预览和虚拟演练不额外计数。新服务从 2026 年 12 月 13 日起记录，缺失日期留空。
 
 今日访客会在北京时间跨日后自动刷新；独立成列的税率会结合票面不含税金额和税额进行校核。扫描件仍需人工核对，桌面应用内升级及原生保存的完整交互仍待验收。财务页面也不是角色权限系统。具体证据和建议见 [当前问题与验证边界](docs/known-issues.md)。
 

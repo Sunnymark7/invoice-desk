@@ -1,0 +1,43 @@
+{
+  "name": "invoice-desk-suggestions",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": {
+    "enabled": false
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "invoice-desk-suggestions",
+      "database_id": "REPLACE_WITH_D1_ID"
+    }
+  ],
+  "ratelimits": [
+    {
+      "name": "PUBLISH",
+      "namespace_id": "41701",
+      "simple": {
+        "limit": 4,
+        "period": 60
+      }
+    },
+    {
+      "name": "READ",
+      "namespace_id": "41702",
+      "simple": {
+        "limit": 120,
+        "period": 60
+      }
+    },
+    {
+      "name": "AUTH",
+      "namespace_id": "41703",
+      "simple": {
+        "limit": 5,
+        "period": 60
+      }
+    }
+  ]
+}

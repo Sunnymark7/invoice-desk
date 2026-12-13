@@ -6,10 +6,12 @@
   <meta name="description" content="在浏览器本地识别、核对、汇总并合并 PDF 发票。">
   <title>票据台</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23151b2b'/%3E%3Cpath d='M19 13h26v38l-5-3-4 3-4-3-4 3-4-3-5 3V13Z' fill='%23f6f3eb'/%3E%3Cpath d='M25 23h14M25 31h14M25 39h8' stroke='%23e56f3e' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="./styles.css?v=20261213-v0410">
+  <link rel="stylesheet" href="./styles.css?v=20261213-v0411">
 </head>
 <body>
-<div class="corner-tools"><button id="startTourButton" class="usage-chip tour-start" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.4 9a2.7 2.7 0 1 1 4.4 2.1c-1.1.8-1.8 1.2-1.8 2.6m0 3.2h.01"/></svg>操作引导</button><a id="desktopDownload" class="usage-chip" href="https://github.com/Sunnymark7/invoice-desk/releases/download/v0.4.10/invoice-desk_0.4.10_x64-setup.exe" target="_blank" rel="noopener noreferrer">下载 Windows 版</a><button id="updateButton" class="usage-chip" type="button" hidden>检查更新</button><button class="usage-chip usage-corner" type="button" data-usage-button><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3M16 5a3 3 0 0 1 0 6M17 14a5 5 0 0 1 4 5v2"/></svg><span>今日访客</span><strong data-usage-count>加载中</strong></button></div>
+<div class="corner-tools">
+  <button id="feedbackButton" class="usage-chip" type="button" data-feedback aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-7l-6 4v-4a3 3 0 0 1-2-3V7a3 3 0 0 1 3-3Z M8 9h8 M8 13h5"/></svg>建议墙</button>
+  <button id="startTourButton" class="usage-chip tour-start" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.4 9a2.7 2.7 0 1 1 4.4 2.1c-1.1.8-1.8 1.2-1.8 2.6m0 3.2h.01"/></svg>操作引导</button><a id="desktopDownload" class="usage-chip" href="https://github.com/Sunnymark7/invoice-desk/releases/download/v0.4.11/invoice-desk_0.4.11_x64-setup.exe" target="_blank" rel="noopener noreferrer">下载 Windows 版</a><button id="updateButton" class="usage-chip" type="button" hidden>检查更新</button><button class="usage-chip usage-corner" type="button" data-usage-button><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3M16 5a3 3 0 0 1 0 6M17 14a5 5 0 0 1 4 5v2"/></svg><span>今日访客</span><strong data-usage-count>加载中</strong></button></div>
 <main class="shell">
     <section id="reviewView" class="app-view active" aria-label="票据整理">
       <section id="uploadPanel" class="upload-panel landing-panel" aria-labelledby="landingTitle">
@@ -74,7 +76,7 @@
         <footer>拖动查看细节 · 滚轮缩放</footer>
       </section>
       <section class="edit-form-pane">
-        <div class="dialog-head"><div><h3 id="editDialogTitle">核对并修改</h3><p id="editStatusHint" class="edit-status-hint" role="status">对照票面修改信息，保存后更新合计。</p></div><button class="icon-button" value="cancel" aria-label="关闭">×</button></div>
+        <div class="dialog-head"><div><h3 id="editDialogTitle">核对并修改</h3><p id="editStatusHint" class="edit-status-hint" role="status"></p></div><button class="icon-button" value="cancel" aria-label="关闭">×</button></div>
         <input id="editId" type="hidden">
         <div class="form-grid">
           <label>开票日期<input id="editDate" type="date"></label>
@@ -176,13 +178,13 @@
       <div class="buyer-check-expected"><label>预期购买方（选填）<input id="expectedBuyer" type="text" placeholder="输入本次报销公司名称" autocomplete="off"></label><label>预期税号（选填）<input id="expectedBuyerTaxId" type="text" placeholder="输入购买方税号" autocomplete="off"></label></div>
       <p id="buyerCheckNotice" class="buyer-check-notice"></p>
       <div id="buyerCheckList" class="buyer-check-list" role="region" aria-label="按购买方分类核对" tabindex="0"></div>
-      <footer class="buyer-check-footer"><span>购买方核对状态单独保存。</span><button id="confirmBuyerExportButton" class="primary-button" type="button">确认并导出</button></footer>
+      <footer class="buyer-check-footer"><button id="confirmBuyerExportButton" class="primary-button" type="button">确认并导出</button></footer>
     </div>
   </dialog>
 
   <section id="financePage" class="finance-page" aria-labelledby="financeTitle" hidden>
     <div class="finance-shell">
-      <header class="finance-header"><button id="closeFinanceButton" class="secondary-button" type="button">← 票据整理</button><h1 id="financeTitle" tabindex="-1">财务审查</h1><div class="finance-header-actions"><button id="financeAddButton" class="secondary-button" type="button">添加票据</button><button id="financeExportButton" class="secondary-button" type="button" title="不受当前筛选影响，包含辅助凭证，排除因公驾车">导出整批财务 Excel</button><button id="financeApiToolsButton" class="primary-button" type="button" hidden>批量查验</button></div></header>
+      <header class="finance-header"><button id="closeFinanceButton" class="secondary-button" type="button">← 票据整理</button><h1 id="financeTitle" tabindex="-1">财务审查</h1><div class="finance-header-actions"><button id="financeGuideButton" class="secondary-button" type="button">功能说明</button><button id="financeAddButton" class="secondary-button" type="button">添加票据</button><button id="financeExportButton" class="secondary-button" type="button" title="不受当前筛选影响，包含辅助凭证，排除因公驾车">导出整批财务 Excel</button><button id="financeApiToolsButton" class="primary-button" type="button" hidden>批量查验</button></div></header>
       <div class="finance-toolbar"><label>票种 / 状态<select id="financeFilter"><option value="all">全部票据及附件</option><option value="excluded" id="financeExcludedOption">未计入报销</option><option value="missingAmount">金额待补</option><option value="attachments">辅助凭证 / 附件</option><option value="special">增值税专用发票</option><option value="ordinary">普通发票</option><option value="rail">铁路电子客票</option><option value="air">航空电子客票</option><option value="unknown">票种待核对</option><option value="other">其他票据</option><option value="pending">待财务核定</option><option value="unverified">未查验</option><option value="verified">官方信息一致</option><option value="verification-issue">查验异常</option></select></label><span id="financeListCount"></span><p id="financeProgress" class="finance-progress" role="status" aria-live="polite" hidden></p><div class="finance-metrics" aria-label="整批财务汇总"><article><span>专票候选</span><strong id="financeCandidate">¥0.00</strong></article><article><span>确认抵扣</span><strong id="financeConfirmed">¥0.00</strong></article><article><span>待核定</span><strong id="financePending">0</strong></article></div></div>
 
       <section id="financeImportActivity" class="batch-activity" aria-labelledby="financeImportHeading" hidden><div class="activity-top"><strong id="financeImportHeading">识别</strong><span id="financeImportCount" class="activity-count"></span><button id="financeImportDismiss" class="activity-dismiss" type="button" aria-label="收起识别进度" hidden>×</button></div><progress id="financeImportMeter" max="1" value="0" aria-labelledby="financeImportHeading"></progress><div class="activity-bottom"><div class="activity-text"><span id="financeImportStage" class="activity-stage" hidden></span><span id="financeImportSummary" role="status" aria-live="polite"></span><span id="financeImportLatestText" class="activity-recent" hidden></span></div><button id="financeImportLatest" class="secondary-button activity-link" type="button" hidden>查看最近结果</button></div></section>
@@ -213,7 +215,7 @@
               <details id="financeApiResult" class="finance-more" hidden><summary>原始查验回执</summary><dl id="financeApiReturned" class="finance-verification-fields"></dl></details>
               <details class="finance-more finance-manual-verification"><summary>官网查验字段</summary><dl id="financeVerificationFields" class="finance-verification-fields"></dl><button id="financeCopyButton" class="secondary-button" type="button">复制查验字段</button></details>
             </section>
-            <p id="financeAttachmentNotice" class="finance-attachment-notice" hidden><strong>辅助凭证</strong><br>供对照，不查验、不计抵扣。原件可随批导出。</p>
+            <p id="financeAttachmentNotice" class="finance-attachment-notice" hidden><strong>辅助凭证</strong><br>仅供核对，不查验、不抵扣。</p>
             <div id="financeInvoiceControls">
             <section class="finance-paper" aria-labelledby="financePaperTitle"><div class="finance-paper-heading"><h2 id="financePaperTitle">票面信息</h2><button id="financePreviewButton" type="button">核对报销信息</button></div><dl id="financeRecognized" class="finance-recognized"></dl><div id="financeTaxSummary" class="finance-tax-summary"></div></section>
             <div class="finance-fields finance-decisions"><label for="financeDecision">抵扣处理</label><p id="financeEvidence" class="finance-evidence"></p><select id="financeDecision"><option value="pending">待财务核定</option><option value="deduct">财务确认抵扣</option><option value="no">不抵扣</option></select><label id="financeDeductField" hidden>确认可抵扣额（元）<input id="financeDeduct" type="number" min="0" step="0.01" inputmode="decimal"></label></div>
@@ -230,7 +232,7 @@
             </details>
             <details class="finance-help"><summary>抵扣与查验帮助</summary>
             <details class="finance-policy"><summary>抵扣口径与依据</summary><p>候选不等于可抵扣。普通发票不自动抵扣；铁路、航空、通行费等专项凭证单独核定。专票也需满足纳税人、用途及认证等条件。未识别税额不会按总额反推抵扣。</p><a href="https://szs.mof.gov.cn/zhengcefabu/202412/t20241225_3950494.htm" target="_blank" rel="noopener noreferrer">增值税法</a> · <a href="https://qingdao.chinatax.gov.cn/ssfg2019/zxwj/202602/t20260203_102259.html" target="_blank" rel="noopener noreferrer">2026 年进项税抵扣规定</a></details>
-            <p class="finance-verify-note">桌面端通过柠檬云查询。查验成功与抵扣资格分别审核；查无此票或网络异常不能直接判定为假票。结果是查验时点的记录，同票不重复查询。</p>
+            <p class="finance-verify-note">查验与抵扣需分别核对。查无此票或网络异常时，请复核原票。</p>
             </details>
             </div>
             <details class="finance-more finance-verify-files"><summary>票据文件</summary><p id="financeSource" class="finance-source"></p><button id="financeDownloadOriginal" class="secondary-button" type="button">下载原文件</button><p id="financeOriginalHint" class="finance-verify-note"></p><button id="financeSingleExportButton" class="secondary-button" type="button">导出票面副本 PDF</button><p class="finance-verify-note">拆页副本仅供核对，不作为电子发票原件验真。</p></details>
@@ -241,23 +243,26 @@
     </div>
   </section>
 
-<dialog id="featureGuideDialog" class="feature-guide-dialog" aria-labelledby="featureGuideTitle"><header><h2 id="featureGuideTitle">功能说明</h2><button id="featureGuideClose" class="secondary-button" type="button">关闭</button></header><div class="feature-demo"><p>用虚拟发票练习导入、核对、排序、删页与撤销、明细预览、财务审查和导出。</p><button id="replayTourButton" class="primary-button" type="button">开始操作引导</button></div><dl>
-<dt>因公驾车</dt><dd>正常导入截图后可按因公驾车筛选。路线规划需对照原图确认里程和车型后计入补贴。</dd>
-              <div><dt>导入与识别</dt><dd>支持 PDF、OFD 和图片；合并 PDF 按发票拆分，多页同票合计一次。</dd></div>
-              <div><dt>核对票面</dt><dd>点击票面查看、缩放和左转；在旁边修改金额、日期、销售方和票号。</dd></div>
-              <div><dt>排序与配对</dt><dd>按时间、金额、销售方或拖动排列；自动配对将相关凭证放在一起。</dd></div>
-              <div><dt>替换与删页</dt><dd>“替换整票”更换整张发票；票面叉号只删除该页。两者均可撤销。</dd></div>
-              <div><dt>明细与财务审查</dt><dd>可预览报销模板、核对购买方抬头，按票种筛选财务明细。桌面端支持批量查验。</dd></div>
-              <div><dt>导出范围</dt><dd>“导出报销资料”可任选整批 PDF、Excel，或同时导出。选中票据仍可单独合并 PDF。</dd></div>
-              <div><dt>清空本批</dt><dd>清除本批票据及本机草稿，原始文件保留。清空后无法撤销。</dd></div>
-            </dl></dialog>
+<dialog id="featureGuideDialog" class="feature-guide-dialog" aria-labelledby="featureGuideTitle">
+  <header><h2 id="featureGuideTitle">功能说明</h2><button id="featureGuideClose" class="panel-close" type="button" aria-label="关闭功能说明">×</button></header>
+  <div class="guide-body">
+    <nav id="guideTopics" aria-label="选择功能"></nav>
+    <section id="guideContent" aria-labelledby="guideHeading">
+      <h3 id="guideHeading"></h3>
+      <ol id="guideTips"></ol>
+      <div class="guide-practice"><button id="replayTourButton" class="primary-button" type="button">开始练习</button><span id="guidePracticeNote"></span></div>
+      <p id="guideAlert" role="status"></p>
+    </section>
+  </div>
+  <footer><button id="guideAll" type="button"></button><button id="guideFeedback" type="button" data-feedback aria-haspopup="dialog">建议墙</button><button id="guideLeave" class="secondary-button" type="button">返回</button></footer>
+</dialog>
   <dialog id="financeToolsDialog" class="finance-result-dialog" aria-labelledby="financeToolsTitle"><div class="finance-result-form"><header><div><h2 id="financeToolsTitle">批量查验</h2><p>按当前顺序处理整批票据，不受筛选影响。</p></div><button id="financeToolsClose" type="button" class="secondary-button">关闭</button></header><div class="finance-batch-ready"><strong id="financeBatchReady">0</strong><span>张可查验</span></div><dl id="financeBatchSkips" class="finance-batch-skips"></dl><p id="financeBatchLast" class="finance-batch-last" hidden></p><p id="financeApiConfigState" role="status"></p><p class="finance-verify-note">向柠檬云提交票号、日期、金额及校验码等字段，按账户额度计费，不上传原件。同票不重复提交。</p><footer><button id="financeApiSettings" class="secondary-button" type="button">配置密钥</button><button id="financeApiBatch" class="primary-button" type="button">开始查验</button></footer></div></dialog>
   <dialog id="financeApiDialog" class="finance-result-dialog" aria-labelledby="financeApiConfigTitle"><form id="financeApiConfigForm" class="finance-result-form"><header><h2 id="financeApiConfigTitle">配置发票查验</h2></header><p>填写你自己的柠檬云 API Key，并在平台绑定“发票查验”能力。密钥由当前 Windows 用户加密保存在本机。</p><label>API Key<input id="financeApiKey" type="password" autocomplete="off" spellcheck="false" required placeholder="粘贴你的 API Key"></label><a href="https://www.nmy.cn/" target="_blank" rel="noopener noreferrer">前往柠檬云申请 / 管理密钥 ↗</a><p class="finance-verify-note">点击查验会向柠檬云提交票号、日期、金额及校验码，按你的账户额度计费。同一发票仅请求一次，失败和超时也不会重复提交。缓存仅保存在本机，其他电脑各自管理。</p><p id="financeApiConfigMessage" role="status"></p><footer><button id="financeApiCancel" class="secondary-button" type="button">取消</button><button id="financeApiConfigSave" class="primary-button" type="submit">加密保存</button></footer></form></dialog>
 
   <dialog id="financeVerificationDialog" class="finance-result-dialog" aria-labelledby="financeResultTitle">
     <form id="financeResultForm" class="finance-result-form" novalidate>
       <header><div><h2 id="financeResultTitle">登记官方查验结果</h2><p id="financeResultIdentity"></p></div><button id="financeCloseResult" class="secondary-button" type="button" aria-label="关闭登记">×</button></header>
-      <p id="financeResultReceipt" class="finance-verify-note" hidden>原回执会保留。人工登记不会再次调用接口，也不会消除票面冲突、查无此票或作废、红冲提示。</p>
+      <p id="financeResultReceipt" class="finance-verify-note" hidden>人工登记会保留原回执及异常提示，不重复查验。</p>
       <label>官方查询结果<select id="financeVerified"><option value="unchecked">未登记 / 清除人工登记</option><option value="consistent">官方信息一致</option><option value="inconsistent">官方信息不一致</option><option value="notfound">官方查无此票</option></select></label>
       <label class="finance-check" id="financeOfficialAck"><input id="financeOfficialChecked" type="checkbox">已在官方平台完成查询并对照原票确认结果</label>
       <p class="finance-verify-note">查无此票不等于假票；请复核输入及官方数据更新时间。</p>
@@ -268,36 +273,118 @@
 
   <dialog id="updateDialog" class="finance-result-dialog" aria-labelledby="updateTitle">
     <div class="finance-result-form"><header><h2 id="updateTitle">软件更新</h2></header><p id="updateStatus" role="status">准备检查更新</p><p id="updateNotes" class="update-notes"></p><progress id="updateProgress" max="100" aria-label="更新下载进度" hidden></progress>
-      <p class="finance-verify-note">发现新版后由你确认下载。安装会退出并重新打开票据台，安装前会先保存本机批次。</p>
+      <p class="finance-verify-note">安装前会保存当前批次，完成后自动重启票据台。</p>
       <button id="updateCheck" class="secondary-button" type="button">检查更新</button><footer><button id="updateLater" class="secondary-button" type="button">稍后</button><button id="updateInstall" class="primary-button" type="button" hidden>下载并安装</button></footer>
     </div>
   </dialog>
-  <dialog id="usageDialog" class="finance-result-dialog" aria-labelledby="usageTitle">
-    <div class="finance-result-form"><header><h2 id="usageTitle">今日访客</h2><button id="usageClose" type="button" class="secondary-button" aria-label="关闭统计说明">×</button></header>
-      <p id="usageMessage" role="status">统计尚未启用。</p>
-      <p class="finance-verify-note">由不蒜子按访问 IP 估算，不上传票据。</p>
-      <button id="usageRetry" type="button" class="secondary-button" hidden>重试统计</button>
+<dialog id="feedbackDialog" class="feedback-dialog" aria-labelledby="feedbackTitle">
+  <header>
+    <h2 id="feedbackTitle">建议墙</h2>
+    <button id="wallAccount" type="button" class="wall-link" aria-haspopup="dialog" aria-label="开发者登录" title="开发者登录"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v6c0 4 4 7 8 9 4-2 8-5 8-9V6zM8.5 12 11 14.5l4.5-5"/></svg><span hidden>退出登录</span></button>
+    <button id="feedbackClose" class="panel-close" type="button" aria-label="关闭建议墙">×</button>
+  </header>
+  <div class="wall-body">
+    <section class="wall-feed" aria-label="公开留言">
+      <div class="wall-bar">
+        <h3 id="wallListTitle">最新留言</h3>
+        <button id="wallToggle" type="button" class="wall-link" hidden>查看已隐藏</button>
+        <button id="wallRefresh" class="wall-link" type="button">刷新</button>
+      </div>
+      <div id="wallScroll" tabindex="0" role="region" aria-label="建议列表">
+        <div id="wallNotice" role="status"></div>
+        <div id="wallItems"></div>
+        <button id="wallMore" class="wall-link" hidden type="button">查看更多</button>
+      </div>
+    </section>
+    <form id="wallForm" autocomplete="off">
+      <h3>写留言</h3>
+      <fieldset id="wallFields">
+        <legend>选择留言类型</legend>
+        <div class="wall-types">
+          <label><input type="radio" name="category" value="建议" checked>功能建议</label>
+          <label><input type="radio" name="category" value="问题">遇到问题</label>
+          <label><input type="radio" name="category" value="体验">使用体验</label>
+        </div>
+        <textarea id="wallMessage" aria-label="留言内容" aria-describedby="wallPrivacy" rows="5" maxlength="600" placeholder="希望改进什么？" required></textarea>
+        <div class="wall-bar">
+          <button id="wallAttach" type="button" class="wall-link"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="m4 18 5-4 3 2 4-5 5 5"/></svg>添加截图</button>
+          <input id="wallFiles" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
+          <span id="wallCounter">0 / 600</span>
+        </div>
+        <div id="wallImages"></div>
+        <p id="wallPrivacy">留言公开可见，请勿上传原票、联系方式或密钥。</p>
+        <label id="wallConsent" hidden><input id="wallChecked" type="checkbox">截图已遮挡敏感信息，同意公开</label>
+      </fieldset>
+      <div id="wallStatus" role="status" aria-live="polite"></div>
+      <button id="wallSubmit" class="primary-button" type="submit" disabled>公开发布</button>
+    </form>
+  </div>
+</dialog>
+<dialog id="wallLogin" class="wall-dialog" aria-labelledby="wallLoginTitle">
+  <form id="wallLoginForm" autocomplete="off">
+    <div class="wall-bar"><h2 id="wallLoginTitle">开发者登录</h2><button type="button" class="panel-close" aria-label="取消登录">×</button></div>
+    <input id="wallKey" aria-label="开发者密钥" type="password" placeholder="输入开发者密钥" maxlength="64" autocomplete="off" required>
+    <input id="wallKeyFile" type="file" accept=".key" hidden>
+    <div role="alert" id="wallLoginError"></div>
+    <div class="wall-bar">
+      <button id="wallPickKey" type="button" class="wall-link">选择密钥文件</button>
+      <button id="wallSignIn" type="submit" class="primary-button">登录</button>
     </div>
+  </form>
+</dialog>
+<dialog id="wallEditor" class="wall-dialog" aria-labelledby="wallEditorTitle">
+  <form id="wallEditForm">
+    <div class="wall-bar"><h2 id="wallEditorTitle">回复留言</h2><button type="button" class="panel-close" aria-label="取消编辑">×</button></div>
+    <blockquote id="wallQuote"></blockquote>
+    <label class="wall-bar">处理进度<select id="wallProgress"><option>已收到</option><option>处理中</option><option>已完成</option><option>暂不处理</option></select></label>
+    <textarea id="wallReply" aria-label="开发者回复" rows="4" maxlength="600" placeholder="填写公开回复…"></textarea>
+    <div role="alert" id="wallEditError"></div>
+    <div class="wall-bar">
+      <label><input id="wallHide" type="checkbox">隐藏留言及截图</label>
+      <button id="wallSave" class="primary-button" type="submit">保存</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="wallViewer" aria-label="查看截图">
+  <button type="button" id="wallViewerClose" aria-label="关闭截图" class="panel-close">×</button>
+  <img id="wallViewerImage" alt="留言附图">
+</dialog>
+  <dialog id="usageDialog" class="usage-dialog" aria-labelledby="usageTitle">
+    <header><h2 id="usageTitle">今日访客</h2><button id="usageClose" type="button" class="panel-close" aria-label="关闭访客趋势">×</button></header>
+    <div class="usage-total"><strong id="usageValue">—</strong><span>人</span><span id="usageChange" hidden></span><span id="usageMessage" role="status"></span><button id="usageRetry" type="button" class="secondary-button" hidden>刷新</button></div>
+    <section id="usageTrend" hidden aria-label="访客趋势">
+      <div class="usage-range"><h3>访客趋势</h3><div role="group" aria-label="选择时间范围"><button data-days="7" aria-pressed="true">近 7 天</button><button data-days="30" aria-pressed="false">近 30 天</button></div></div>
+      <p id="usageReadout" aria-live="polite"></p>
+      <div class="usage-graph">
+        <div id="usageAxis" aria-hidden="true"></div>
+        <div class="usage-grid"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><defs>
+          <linearGradient id="trendInk" gradientUnits="userSpaceOnUse" x1="0" x2="100"><stop stop-color="#00a6ba"/><stop offset="1" stop-color="#048360"/></linearGradient>
+          <linearGradient id="trendWash" x1="0" x2="0" y1="0" y2="1"><stop stop-color="#12bba2" stop-opacity=".32"/><stop offset="1" stop-color="#12bba2" stop-opacity=".015"/></linearGradient>
+        </defs><path id="usageFill" fill="url(#trendWash)"/><path id="usageLine" fill="none" stroke="url(#trendInk)" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg><div id="usageCursor" hidden><output></output></div><div id="usageNew" hidden>今天开始记录，明天可查看变化</div><div id="usagePlot" role="group" aria-label="每日访客人数"></div><div id="usageDates" aria-hidden="true"></div></div>
+      </div>
+      <footer>网页与桌面端合并估算，同一人跨端可能重复。</footer>
+    </section>
   </dialog>
   <div id="dragInsertMarker" class="drag-insert-marker" hidden></div>
   <div id="selectionRect" class="selection-rect" hidden></div>
   <div id="dragSelectionBadge" class="drag-selection-badge" hidden></div>
-  <div id="windowDropHint" class="window-drop-hint" hidden><strong>松开以添加票据</strong><span>PDF、OFD 和图片可直接拖进窗口</span></div>
+  <div id="windowDropHint" class="window-drop-hint" hidden><strong>松开以添加票据</strong></div>
   <div id="undoEmptyDeleteToast" class="undo-empty-toast" role="status" hidden><span>已删除全部票据</span><button id="undoEmptyDeleteButton" type="button">撤销删除</button><button id="dismissUndoEmptyToastButton" class="notice-close" type="button" aria-label="关闭提示"><img src="./vendor/icons/x-lg.svg" alt=""></button></div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="./vendor/pdf-lib.min.js"></script>
   <script src="./vendor/tesseract.min.js"></script>
-  <script src="./desktop.js?v=20261201-v048"></script>
-  <script type="module" src="./app.js?v=20261213-v0410"></script>
-  <script type="module" src="./usage.js?v=20261201-v048"></script>
-  <script type="module" src="./updater.js?v=20261213-v0410"></script>
-<dialog id="tourWorkspace" class="tour-workspace" aria-label="虚拟发票操作引导"><iframe id="tourFrame" title="虚拟发票演练"></iframe></dialog>
+  <script src="./desktop.js?v=20261213-v0411"></script>
+  <script type="module" src="./feedback.js?v=20261213-v0411"></script>
+  <script type="module" src="./app.js?v=20261213-v0411"></script>
+  <script type="module" src="./usage.js?v=20261213-v0411"></script>
+  <script type="module" src="./updater.js?v=20261213-v0411"></script>
+<dialog id="tourWorkspace" class="tour-workspace" aria-label="虚拟发票操作引导"><div id="tourLoading" role="status">正在准备虚拟票据…<button id="tourLoadingClose" type="button" class="panel-close" aria-label="退出引导">×</button></div><iframe id="tourFrame" title="虚拟发票演练"></iframe></dialog>
 <div id="tourSpotlight" class="tour-spotlight" aria-hidden="true" hidden></div>
 <aside id="tourCard" class="tour-card" aria-labelledby="tourHeading" hidden>
   <button id="tourSkip" class="tour-close" type="button" aria-label="退出引导" title="退出引导"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
-  <div class="tour-label" id="tourCount"></div><div role="status" aria-live="polite"><strong id="tourHeading"></strong><p id="tourMessage"></p></div>
-  <div class="tour-actions"><button id="tourNext" class="secondary-button" type="button" hidden>跳过这一步</button></div>
+  <div class="tour-label" id="tourCount"></div><button id="tourPeek" type="button" aria-expanded="true" aria-controls="tourBody">收起提示</button><progress id="tourProgress" aria-label="练习进度"></progress><div id="tourBody" role="status" aria-live="polite"><strong id="tourHeading"></strong><p id="tourMessage"></p><div id="tourAction" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 4 15 6-6 2 5 6-2 2-6-6-2 6z"/></svg><span></span></div></div>
+  <div class="tour-actions"><button id="tourMenu" type="button">目录</button><button id="tourBack" type="button" hidden>上一步</button><button id="tourNext" class="secondary-button" type="button" hidden>跳过这一步</button></div>
 </aside>
 <dialog id="batchExportDialog" class="batch-export-dialog" aria-labelledby="batchExportTitle">
   <header><h2 id="batchExportTitle">导出报销资料</h2></header>

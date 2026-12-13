@@ -16,11 +16,11 @@ if (window.__TAURI__?.core?.invoke && new URLSearchParams(window.location.search
     async openOfficialVerification() {
       return window.__TAURI__.core.invoke('open_official_verification');
     },
-    async onFilesDropped(onFiles, onHover, onError) {
+    async onFilesDropped(onFiles, onHover, onError, canDrop = () => true) {
       return window.__TAURI__.webview.getCurrentWebview().onDragDropEvent(async event => {
         const { type, paths } = event.payload;
         onHover(type === 'enter' || type === 'over');
-        if (type !== 'drop') return;
+        if (type !== 'drop' || !canDrop()) return;
         try {
           const files = [];
           for (const path of paths) {
