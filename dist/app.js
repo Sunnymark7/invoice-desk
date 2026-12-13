@@ -1,12 +1,14 @@
 import * as pdfjsLib from './vendor/pdf.min.mjs';
 import { getDocument as getOfdDocument } from './vendor/ofdjs.js';
-import { loadDraft, saveDraft, deleteDraft } from './draft-store.js?v=20261128-conflict';
+import { loadDraft, saveDraft, deleteDraft, getProjects, changeProject } from './draft-store.js?v=20261213-v0412';
+import { exportPrefix, projectStats } from './project-data.js?v=20261213-v0412';
+import { mountProjects } from './projects.js?v=20261213-v0412';
 import { extractFinance, financeKey, invoiceTypeLabels, financeAssessment, financeNeedsReview, financialTotals, verificationLabel, verificationKey, verificationResult, migrateVerification, financeOriginalFile, isFinanceAttachment, apiIdentity, apiVerification, planVerification } from './finance.js?v=20261213-v0410';
 import { createScanReader } from './ocr-client.js?v=20261213-v0410';
 import { clipboardFiles, isTextPasteTarget } from './import-clipboard.js?v=20261125-finance-page';
 import { auditInvoices } from './audit-plugin.js?v=20261213-v0410';
 import { makeWorkbook, zip } from './workbook.js?v=20261130-v045';
-import { createGuide, createTour, tourPlan, tourSeen, markTourSeen } from './tour.js?v=20261213-v0411';
+import { createGuide, createTour, tourPlan, tourSeen, markTourSeen } from './tour.js?v=20261213-v0412';
 import { createTourFiles } from './tour-demo.js?v=20261130-v047';
 import { createMileageScanner } from './mileage-scan.js?v=20261213-v0410';
 import { hasMileageLabel, isMileageRecord, mileageCents, mileageFields, parseKilometres, parseMileageText } from './mileage.js?v=20261213-v0410';
@@ -63,6 +65,7 @@ let financeCacheState='loading',financeBatchLast='',financeFormRecordId='',finan
 const financeSkipLabels={handled:'已有记录',attachments:'辅助凭证',invalid:'字段待核对',duplicates:'同票重复'};
 const financePreviewState = { zoom:1, x:0, y:0, rotation:0, unitId:'' };
 let previewRenderRevision = 0;
+let projectName='', projectPrefix='';
 let draftDirty = false;
 let draftTimer;
 let draftRevision = 0;
@@ -160,7 +163,7 @@ el('previewBuyerCheckButton').addEventListener('click', () => {
   if (recordId) openBuyerCheck('check', false, recordId);
 });
 let fileDragDepth = 0;
-function setWindowFileHover(active) { el('windowDropHint').hidden = !active || el('feedbackDialog').open; }
+function setWindowFileHover(active) { el('windowDropHint').hidden = !active || el('feedbackDialog').open || el('projectsDialog').open; }
 function isFileDrag(event) { return [...(event.dataTransfer?.types || [])].includes('Files'); }
 document.addEventListener('dragenter', event => {
   if (!isFileDrag(event) || window.invoiceDesktop?.nativeDrops) return;
@@ -168,7 +171,7 @@ document.addEventListener('dragenter', event => {
 });
 document.addEventListener('dragover', event => {
   if (!isFileDrag(event) || window.invoiceDesktop?.nativeDrops) return;
-  event.preventDefault(); event.dataTransfer.dropEffect = el('feedbackDialog').open ? 'none' : 'copy';
+  event.preventDefault(); event.dataTransfer.dropEffect = (el('feedbackDialog').open || el('projectsDialog').open) ? 'none' : 'copy';
 });
 document.addEventListener('dragleave', event => {
   if (!isFileDrag(event) || window.invoiceDesktop?.nativeDrops) return;
@@ -183,7 +186,7 @@ document.addEventListener('drop', event => {
 window.addEventListener('blur', () => { fileDragDepth = 0; setWindowFileHover(false); });
 if (window.invoiceDesktop?.onFilesDropped) {
   window.invoiceDesktop.onFilesDropped(files => addFiles(files), setWindowFileHover,
-    error => toast(`拖入文件失败：${error.message || error}`), () => !el('feedbackDialog').open).catch(error => {
+    error => toast(`拖入文件失败：${error.message || error}`), () => !el('feedbackDialog').open && !el('projectsDialog').open).catch(error => {
       console.warn('native file drop', error);
       toast('窗口拖入暂不可用，可点击导入区域选择文件');
     });
@@ -637,7 +640,7 @@ el('editPageSelect').addEventListener('change', () => {
 });
 
 async function addFiles(fileList, sampleTexts = null) {
-  if(el('feedbackDialog').open)return;
+  if(el('feedbackDialog').open || el('projectsDialog').open)return;
   if(tourDemo&&!sampleTexts)return toast('引导中仅使用虚拟发票');
   if(!tourDemo&&el('tourWorkspace').open)return toast('请先退出操作引导');
   if (isLocked()) return toast('正在处理当前批次，请稍候再添加');
@@ -730,7 +733,7 @@ async function addFiles(fileList, sampleTexts = null) {
 }
 
 function handleFilePaste(event) {
-  if(el('feedbackDialog').open||event.defaultPrevented||isTextPasteTarget(event.target))return;
+  if(el('feedbackDialog').open||el('projectsDialog').open||event.defaultPrevented||isTextPasteTarget(event.target))return;
   const files=clipboardFiles(event.clipboardData);
   if(!files.length)return;
   event.preventDefault();
@@ -1975,6 +1978,17 @@ function renderBatchSurface() {
   el('uploadPanel').hidden = hasFiles;
   el('startTourButton').hidden = hasFiles;
   el('feedbackButton').hidden = hasFiles;
+  el('homeProjects').hidden = hasFiles || tourDemo;
+  el('batchProjects').disabled = el('homeProjects').disabled = isLocked() || tourDemo;
+  if(!tourDemo) {
+    for (const id of ['batchProjects','homeProjects']) {
+      const button=el(id), label=button.querySelector('span');
+      if(label)label.textContent=projectName || '项目管理';
+      button.title=projectName ? '项目管理 · '+projectName : '项目管理';
+      button.setAttribute('aria-label',button.title);
+    }
+    el('clearBatchButton').textContent=projectName?'清空项目':'清空本批';
+  }
   el('resultsPanel').hidden = !hasFiles;
   el('batchTools').hidden = !hasFiles;
   const header = el('appHeader');
@@ -2240,6 +2254,8 @@ function updateSelectionVisuals() {
   const all = visibleIds.length > 0 && visibleIds.every(id => selectedRecords.has(id));
   el('selectionStrip').hidden = !selectedRecords.size;
   el('selectAllButton').hidden = !selectedRecords.size;
+  el('projectSelected').hidden = !selectedRecords.size || tourDemo;
+  el('projectSelected').disabled = isLocked();
   el('mergeSelectedButton').hidden = !selectedRecords.size;
   el('mergeSelectedButton').disabled = isLocked() || !state.units.some(unit => selectedRecords.has(unit.recordId));
   el('mergeSelectedButton').textContent = state.exporting && state.exportKind === 'pdf' ? '正在导出…' : `合并选中（${selectedRecords.size}）`;
@@ -3892,7 +3908,7 @@ async function exportFinanceWorkbook() {
   state.exporting=true;state.exportKind='finance';render();el('financeExportButton').disabled=true;
   try {
     const workbook = buildInvoiceWorkbook({header,entries:financeEntries,total:totalRow,title:'财务审查明细表',dateColumn:1,amountColumn:2,moneyColumns:[2,9,10,12,13,14],widths:[11,21,19,19,22,25,30,25,32,18,16,18,15,18,19,22,24,25,32,18,26,34,18]});
-    if (await downloadBlob(workbook, '财务审查-' + dateStamp() + '.xlsx') !== false) el('financeMessage').textContent='整批财务审查明细已导出';
+    if (await downloadBlob(workbook, projectPrefix+'财务审查-' + dateStamp() + '.xlsx') !== false) el('financeMessage').textContent='整批财务审查明细已导出';
   }
   catch {el('financeMessage').textContent='导出失败，请重试';}
   finally {state.exporting=false;state.exportKind='';const message=el('financeMessage').textContent;render();showFinanceMessage(message);}
@@ -4123,10 +4139,10 @@ function reimbursementTable(entries) {
   const submissionEntries = entries.map(({row,attachment,ticketType,mileageNote}) => {
     const [position,date,amount,pdfPages,category,,number,included,faceAmount,source,status] = row;
     const note = attachment ? source : [mileageNote || category, status === '待核对' ? status : '', included === '否' ? '未计入报销' : ''].filter(Boolean).join(' · ');
-    return {attachment,row:[position,'','','',ticketType,faceAmount,date,amount,note,pdfPages,number]};
+    return {attachment,row:[position,projectName,'','',ticketType,faceAmount,date,amount,note,pdfPages,number]};
   });
   const total = ['', '合计','','','','','',detailTotal(entries)];
-  return {header,entries:submissionEntries,total,title:'费用报销明细表',dateColumn:6,amountColumn:7,moneyColumns:[5,7],widths:[7,15,13,21,23,17,23,18,36,19,25]};
+  return {header,entries:submissionEntries,total,title:'费用报销明细表',dateColumn:6,amountColumn:7,moneyColumns:[5,7],widths:[7,projectName?24:15,13,21,23,17,23,18,36,19,25]};
 }
 
 function openBatchExport() {
@@ -4163,8 +4179,8 @@ async function exportBatch(formats, workbookSnapshot) {
   if (plan && (!window.PDFLib || !plan.valid || !plan.units.length)) return toast('没有可合并的 PDF 页面，请检查票据');
   const included = countedRecords();
   const stamp = dateTimeStamp();
-  const pdfName = stamp+'-'+included.length+'张-'+totalAmount(included).toFixed(2)+'元-合并发票.pdf';
-  const excelName = '报销明细-'+stamp+'.xlsx';
+  const pdfName = projectPrefix+stamp+'-'+included.length+'张-'+totalAmount(included).toFixed(2)+'元-合并发票.pdf';
+  const excelName = projectPrefix+'报销明细-'+stamp+'.xlsx';
   state.exporting = true;
   state.exportKind = 'batch';
   render();
@@ -4174,7 +4190,7 @@ async function exportBatch(formats, workbookSnapshot) {
     const pdf = plan ? await createMergedPdf(plan) : null;
     if (pdf && excel && !window.invoiceDesktop) {
       const archive = zip({[pdfName]:pdf,[excelName]:new Uint8Array(await excel.arrayBuffer())},'application/zip');
-      if (await downloadBlob(archive,stamp+'-报销资料.zip') !== false) saved.push('PDF 和 Excel');
+      if (await downloadBlob(archive,projectPrefix+stamp+'-报销资料.zip') !== false) saved.push('PDF 和 Excel');
     } else {
       for (const [blob,name,label] of [[pdf && new Blob([pdf],{type:'application/pdf'}),pdfName,'PDF'],[excel,excelName,'Excel']]) {
         if (!blob) continue;
@@ -4291,7 +4307,7 @@ async function exportDetailsWorkbook(snapshot = null) {
   render();
   try {
     const workbook = buildInvoiceWorkbook(reimbursementTable(entries));
-    const saved = await downloadBlob(workbook, '报销明细-' + dateStamp() + '.xlsx');
+    const saved = await downloadBlob(workbook, projectPrefix+'报销明细-' + dateStamp() + '.xlsx');
     if (saved !== false) { toast('明细已导出'); el('detailsCopyStatus').textContent = '整批明细已导出'; }
   } catch (error) { console.error(error); toast('明细保存失败，请重试'); el('detailsCopyStatus').textContent = '明细保存失败，请重试'; }
   finally { state.exporting = false; state.exportKind = ''; el('detailsDownloadButton').disabled = false; el('detailsDownloadButton').textContent = '导出报销资料'; render(); }
@@ -4319,7 +4335,7 @@ async function mergePdfs(selectedOnly = false) {
     const filename = selectedOnly
       ? `${dateTimeStamp()}-${snapshot.recordCount}条-${total.toFixed(2)}元-选中票据合并.pdf`
       : `${dateTimeStamp()}-${included.length}张-${total.toFixed(2)}元-合并发票.pdf`;
-    const saved = await downloadBlob(new Blob([bytes], { type: 'application/pdf' }), filename);
+    const saved = await downloadBlob(new Blob([bytes], { type: 'application/pdf' }), projectPrefix+filename);
     if (saved !== false) toast(selectedOnly ? `已按当前顺序合并 ${snapshot.recordCount} 条选中票据，共 ${snapshot.units.length} 页` : `已导出 ${snapshot.units.length} 个页面`);
   } catch (error) {
     console.error(error);
@@ -4344,6 +4360,15 @@ async function createMergedPdf(plan) {
 
 function clearAll() {
   if (isLocked()) return;
+  if(projectName && !window.confirm('清空「'+projectName+'」内的全部票据？清空后无法撤销，其他项目和原始文件不变。'))return;
+  clearLocalDraft();
+  resetBatch();
+  render();
+  if(tourDemo)tour.start();
+  toast(projectName?'已清空当前项目':'已清空当前批次');
+}
+
+function resetBatch() {
   financeDirty=false;financeRecordId='';if(state.activeView==='finance')setFinanceView(false);
   el('buyerCheckDialog').close();
   el('detailsDialog').close();
@@ -4356,7 +4381,10 @@ function clearAll() {
   el('replacementInput').value = '';
   el('previewReplacementInput').value = '';
   selectedRecords.clear(); selectionAnchor = '';
-  clearLocalDraft();
+  detailSelection.clear(); detailSnapshot=null; buyerCheckState=null;
+  verificationActivity=null; financeBatchLast='';financeFormRecordId='';
+  financeApiGeneration++;financeRenderRevision++;previewRenderRevision++;
+  secondarySort='none';
   reviewFilter = 'all';
   reviewType = '';
   el('reviewSearch').value = '';
@@ -4374,9 +4402,6 @@ function clearAll() {
   setOrderMode('import');
   fileInput.value = '';
   state.activeView = 'review';
-  render();
-  if(tourDemo)tour.start();
-  toast('已清空当前批次');
 }
 
 function captureDraft() {
@@ -4435,12 +4460,57 @@ function clearLocalDraft() {
   }).catch(error => { if (revision === draftRevision) setDraftStatus(error?.code === 'DRAFT_CONFLICT' ? '草稿清除失败：其他窗口已更新批次，本页未覆盖它。' : '草稿清除失败，请检查浏览器本地存储'); });
 }
 
-async function restoreLocalDraft() {
+function syncProjectTitle() {
+  if(typeof getProjects!=='function')return;
+  const {items,active}=getProjects();
+  projectName=items.find(row=>row.id===active)?.name || '';
+  projectPrefix=exportPrefix(projectName);
+  const suffix=projectName?' · '+projectName:'';
+  el('financeTitle').textContent='财务审查'+suffix;
+  el('financeTitle').title=el('financeTitle').textContent;
+  el('batchExportTitle').textContent='导出报销资料'+suffix;
+}
+
+async function performProjectAction(action) {
+  if(isLocked() || previewDirty || financeDirty || tourDemo)throw Error('请先保存修改，并等待当前操作结束');
+  clearTimeout(draftTimer);
+  state.restoring=true;
+  try {
+    // Do not switch away from edits until IndexedDB has confirmed their commit.
+    try { await draftWrites; }
+    catch (error) {
+      if(error.code==='DRAFT_CONFLICT' || !state.files.length || !draftDirty)throw error;
+    }
+    if(draftDirty){
+      if(!state.files.length)throw Error('本批尚未保存，请重试');
+      draftWrites=saveDraft(captureDraft());
+      await draftWrites;
+      draftDirty=false;
+    }
+    const source=action.selection?.length ? captureDraft() : undefined;
+    const result=await changeProject({...action,source});
+    syncProjectTitle();
+    if(result.switched) {
+      resetBatch();
+      await restoreLocalDraft(result);
+      el('financeMessage').textContent='';
+      el('reviewTypeSelect').value='';
+    }
+    return result;
+  } finally {
+    state.restoring=false;
+    render(false);
+    if(draftDirty && state.files.length)scheduleDraftSave();
+  }
+}
+
+async function restoreLocalDraft(switched) {
   state.restoring = true;
   setDraftStatus('正在检查本地草稿…');
   render();
   try {
-    const draft = await withTimeout(loadDraft(), 6000, '读取本地草稿超时');
+    const draft = switched ? switched.draft : await withTimeout(loadDraft(), 6000, '读取本地草稿超时');
+    syncProjectTitle();
     if (!draft?.files?.length || draft.version !== 1) { setDraftStatus('票据与修改将自动保存到本机浏览器'); return; }
     layoutMode = draft.layoutMode === 'list' ? 'list' : 'grid';
     if (preferredViewScale === null && draft.cardScaleVersion === 2 && Number.isInteger(draft.viewScale) && draft.viewScale >= 60 && draft.viewScale <= 160) {
@@ -4486,7 +4556,8 @@ async function restoreLocalDraft() {
     secondarySort = getSortDefinition(draft.secondarySort) ? draft.secondarySort : 'none';
     setOrderMode(draft.orderMode || (draft.orderLabel?.includes('日期') ? 'date' : draft.orderLabel?.includes('配对') ? 'paired' : 'import'));
     state.activeView = 'review';
-    toast('已恢复上次本地批次，包括修改、顺序和删页撤销记录');
+    if(!switched)toast(projectName?'已打开「'+projectName+'」':'已恢复上次批次');
+    if(switched?.added && !state.files.some(f=>f.status?.includes('恢复失败')))scheduleDraftSave();
   } catch {
     setDraftStatus('本地草稿不可用；本次操作请及时导出');
   } finally {
@@ -4582,7 +4653,7 @@ function toast(message) {
 
 async function prepareDesktopUpdate() {
   if(el('tourWorkspace').open)throw new Error('请先退出操作引导');
-  if (isLocked() || previewDirty || financeDirty || ['previewDialog','editDialog','buyerCheckDialog','detailsDialog','batchExportDialog','financeVerificationDialog','financeApiDialog','financeToolsDialog','featureGuideDialog','feedbackDialog','tourWorkspace'].some(id => el(id).open)) {
+  if (isLocked() || previewDirty || financeDirty || ['previewDialog','editDialog','buyerCheckDialog','detailsDialog','batchExportDialog','financeVerificationDialog','financeApiDialog','financeToolsDialog','featureGuideDialog','feedbackDialog','projectsDialog','tourWorkspace'].some(id => el(id).open)) {
     throw new Error('请先保存修改、关闭核对窗口，并等待识别或导出结束');
   }
   state.updating = true;
@@ -4605,6 +4676,18 @@ async function prepareDesktopUpdate() {
 window.invoicePrepareUpdate = prepareDesktopUpdate;
 
 // Bootstrap after listeners are ready. A pending restore locks batch mutations.
+if(!tourDemo) mountProjects({
+  getProjects:()=>{
+    const index=getProjects(),stats=projectStats(state);
+    const current=index.items.find(item=>item.id===index.active);
+    if(current)current.stats=stats;
+    else index.inbox=stats;
+    return index;
+  },
+  run:performProjectAction,
+  sourceIds:selected=>state.records.filter(record=>!selected || selectedRecords.has(record.id)).map(record=>record.id),
+  locked:isLocked,notify:toast,openExport:openBatchExport
+});
 if(tourDemo){
   document.body.classList.add('tour-demo');
   el('landingTitle').textContent='用虚拟发票练习';

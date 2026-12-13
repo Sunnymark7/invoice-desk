@@ -18,6 +18,14 @@ const topics = [
     ]
   },
   {
+    key:'projects',title:'项目管理',heading:'分开整理多笔报销',icon:'M3 6h7l3 3h8v11H3z M3 12h18',
+    tips:[
+      ['新建项目','从左上角进入项目管理。打开项目后，导入的票据会保存在这个项目中。'],
+      ['加入现有票据','勾选票据后点「加入项目」。原批次会保留，副本单独核对。'],
+      ['导出与归档','按项目导出 PDF 和 Excel。报销完成后可归档，恢复后还能继续整理。']
+    ]
+  },
+  {
     key:'details',title:'报销明细',heading:'核对提交版表格',icon:'M3 4h18v16H3zM3 9h18M3 14h18M10 9v11',
     steps:['details','submission','detailsClose'],
     tips:[
@@ -91,7 +99,7 @@ export function createGuide(openTour, canStart) {
     const play = el('replayTourButton');
     play.hidden = !topic.steps;
     if (topic.steps) play.textContent = '开始练习 · ' + topic.steps.length + ' 步';
-    el('guidePracticeNote').textContent = topic.steps ? '使用虚拟票据' : '里程核对需使用自己的行程截图';
+    el('guidePracticeNote').textContent = topic.steps ? '使用虚拟票据' : topic.key==='projects' ? '项目保存在当前浏览器或桌面端' : '里程核对需使用自己的行程截图';
     el('guideAlert').textContent='';
   }
   function show(trigger,key='quick',first=false) {

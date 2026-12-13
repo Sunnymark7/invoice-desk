@@ -18,15 +18,16 @@ const notes=process.argv[3] ? await fs.readFile(process.argv[3],'utf8') : 'ç¥¨æ
 const manifest={version:config.version,notes,pub_date:new Date().toISOString(),platforms:{'windows-x86_64':{signature,url:`https://github.com/Sunnymark7/invoice-desk/releases/download/v${config.version}/${name}`}}};
 const sha256 = data => createHash('sha256').update(data).digest('hex');
 let hashes = sha256(bytes)+'  '+name+'\n';
-const [from, previousExe] = process.argv.slice(4);
-if (from || previousExe) {
+for (let i=4; i<process.argv.length; i+=2) {
+  const [from,previousExe]=process.argv.slice(i,i+2);
   if (!/^\d+\.\d+\.\d+$/.test(from) || !previousExe || from === config.version) throw new Error('Pass previous version and installed executable');
   const base = await fs.readFile(previousExe);
   const patch = createDelta(base, bytes);
   if (patch.length < bytes.length * 0.9) {
     const filename = name + '.from-' + from + '.delta';
     await fs.writeFile(new URL(filename, output), patch);
-    manifest.deltas = {[from]: {baseSha256: sha256(base), sha256: sha256(patch), size: patch.length}};
+    manifest.deltas ??= {};
+    manifest.deltas[from] = {baseSha256: sha256(base), sha256: sha256(patch), size: patch.length};
     hashes += sha256(patch)+'  '+filename+'\n';
     console.log('Delta checked:', from, patch.length, 'bytes vs full', bytes.length);
   } else console.warn('No useful delta, publishing full update only');

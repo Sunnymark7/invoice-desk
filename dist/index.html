@@ -6,9 +6,10 @@
   <meta name="description" content="在浏览器本地识别、核对、汇总并合并 PDF 发票。">
   <title>票据台</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23151b2b'/%3E%3Cpath d='M19 13h26v38l-5-3-4 3-4-3-4 3-4-3-5 3V13Z' fill='%23f6f3eb'/%3E%3Cpath d='M25 23h14M25 31h14M25 39h8' stroke='%23e56f3e' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="./styles.css?v=20261213-v0411">
+  <link rel="stylesheet" href="./styles.css?v=20261213-v0412">
 </head>
 <body>
+<button id="homeProjects" class="project-switch" type="button" aria-haspopup="dialog" title="项目管理"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7zM3 10h18"/></svg><span>项目管理</span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m6 8 4 4 4-4"/></svg></button>
 <div class="corner-tools">
   <button id="feedbackButton" class="usage-chip" type="button" data-feedback aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-7l-6 4v-4a3 3 0 0 1-2-3V7a3 3 0 0 1 3-3Z M8 9h8 M8 13h5"/></svg>建议墙</button>
   <button id="startTourButton" class="usage-chip tour-start" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.4 9a2.7 2.7 0 1 1 4.4 2.1c-1.1.8-1.8 1.2-1.8 2.6m0 3.2h.01"/></svg>操作引导</button><a id="desktopDownload" class="usage-chip" href="https://github.com/Sunnymark7/invoice-desk/releases/download/v0.4.11/invoice-desk_0.4.11_x64-setup.exe" target="_blank" rel="noopener noreferrer">下载 Windows 版</a><button id="updateButton" class="usage-chip" type="button" hidden>检查更新</button><button class="usage-chip usage-corner" type="button" data-usage-button><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3M16 5a3 3 0 0 1 0 6M17 14a5 5 0 0 1 4 5v2"/></svg><span>今日访客</span><strong data-usage-count>加载中</strong></button></div>
@@ -36,7 +37,7 @@
       <section id="resultsPanel" class="results-panel" aria-label="票据整理结果" hidden>
         <div class="workspace-fixed" aria-label="本批信息与操作">
         <header class="workspace-heading">
-          <h1>本批票据</h1><button id="filterReset" type="button" hidden></button>
+          <h1><button id="batchProjects" class="project-switch" type="button" title="项目管理" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7zM3 10h18"/></svg><span>项目管理</span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m6 8 4 4 4-4"/></svg></button></h1><button id="filterReset" type="button" hidden></button>
           <button id="continueImportButton" class="secondary-button" type="button">继续添加票据</button>
           <button id="financeButton" class="secondary-button finance-entry" type="button" disabled>财务审查</button>
           <button class="secondary-button paste-image-button" data-paste-image type="button">粘贴图片</button>
@@ -61,7 +62,7 @@
           <div class="layout-toggle" role="group" aria-label="展示方式"><button type="button" data-layout="list" aria-pressed="false" aria-label="列表视图" title="列表视图"><img src="./vendor/icons/list-ul.svg" alt=""></button><button type="button" data-layout="grid" class="active" aria-pressed="true" aria-label="网格视图" title="网格视图"><img src="./vendor/icons/grid.svg" alt=""></button></div></div>
         </div>
         <section id="mileageSummary" class="trip-summary" aria-label="因公驾车汇总" hidden><div><span>已计里程</span> <strong id="mileageDistance">0 公里</strong></div><div><span>驾车补贴</span> <strong id="mileageTotal">¥0.00</strong></div><div id="mileagePending"></div><label>当前筛选车型 <select id="mileageBatchVehicle"><option value="">批量设置</option><option value="fuel">油车 · ¥1.00/公里</option><option value="electric">电车 · ¥0.50/公里</option></select></label></section>
-        <div id="selectionStrip" class="selection-strip" hidden><div class="selection-actions"><span id="selectionSummary" class="selection-summary" role="status" hidden></span><button id="selectAllButton" class="selection-action" type="button" aria-pressed="false" hidden>全选</button><button id="revealSelectionButton" class="selection-action" type="button" title="清除筛选，显示所有票据和已选项目" hidden>显示全部票据</button><button id="clearSelectionButton" class="selection-action" type="button" hidden>取消选择</button><button id="mergeSelectedButton" class="selection-action" type="button" title="仅合并选中的票据，使用当前排列顺序" hidden>合并选中票据</button><button id="deleteSelectedButton" class="selection-action danger" type="button" hidden>删除选中</button></div></div>
+        <div id="selectionStrip" class="selection-strip" hidden><div class="selection-actions"><span id="selectionSummary" class="selection-summary" role="status" hidden></span><button id="selectAllButton" class="selection-action" type="button" aria-pressed="false" hidden>全选</button><button id="revealSelectionButton" class="selection-action" type="button" title="清除筛选，显示所有票据和已选项目" hidden>显示全部票据</button><button id="clearSelectionButton" class="selection-action" type="button" hidden>取消选择</button><button id="projectSelected" type="button" class="selection-action" hidden>加入项目</button><button id="mergeSelectedButton" class="selection-action" type="button" title="仅合并选中的票据，使用当前排列顺序" hidden>合并选中票据</button><button id="deleteSelectedButton" class="selection-action danger" type="button" hidden>删除选中</button></div></div>
         <div id="pageDeleteNotice" class="page-delete-notice" hidden><span id="pageDeleteMessage" role="status"></span><div class="notice-actions"><button id="undoPageDeleteButton" class="secondary-button" type="button">撤销删除</button><button id="dismissDeleteNoticeButton" class="notice-close" type="button" aria-label="关闭删除提示"><img src="./vendor/icons/x-lg.svg" alt=""></button></div></div>
         </div>
         <div id="invoiceScroll" class="invoice-scroll" role="region" aria-label="票据滚动区" tabindex="0"><div id="invoiceCollection" class="invoice-collection" data-layout="list"><div id="invoiceBody" class="invoice-items" role="list" aria-label="票据列表"></div></div></div>
@@ -277,6 +278,32 @@
       <button id="updateCheck" class="secondary-button" type="button">检查更新</button><footer><button id="updateLater" class="secondary-button" type="button">稍后</button><button id="updateInstall" class="primary-button" type="button" hidden>下载并安装</button></footer>
     </div>
   </dialog>
+<dialog id="projectsDialog" aria-labelledby="projectsTitle">
+  <header class="projects-top">
+    <h2 id="projectsTitle">项目管理</h2>
+    <button id="newProject" class="primary-button" type="button">＋ 新建项目</button>
+    <button class="panel-close" id="closeProjects" type="button" aria-label="关闭项目管理">×</button>
+  </header>
+  <div class="projects-content">
+    <section class="projects-library" aria-label="项目列表">
+      <div class="projects-filter">
+        <button id="projectsActive" type="button" aria-pressed="true">全部</button>
+        <button id="projectsArchived" type="button" aria-pressed="false">已归档</button>
+        <input type="search" id="projectSearch" aria-label="搜索项目" placeholder="搜索项目">
+      </div>
+      <div id="projectList"></div>
+    </section>
+    <form id="projectForm" autocomplete="off">
+      <h3 id="projectHeading">新建项目</h3>
+      <label>项目名称<input id="projectName" required maxlength="40" placeholder="例如 11 月差旅"></label>
+      <label>报销进度<select id="projectStatus"><option>整理中</option><option>报销中</option><option>已报销</option></select></label>
+      <label>备注<textarea id="projectNote" rows="2" maxlength="160" placeholder="选填"></textarea></label>
+      <label id="projectCopyRow" hidden><input type="checkbox" id="projectCopy"><span></span></label>
+      <div id="projectMessage" role="status"></div>
+      <button class="primary-button" id="projectSubmit" type="submit">创建并打开</button>
+    </form>
+  </div>
+</dialog>
 <dialog id="feedbackDialog" class="feedback-dialog" aria-labelledby="feedbackTitle">
   <header>
     <h2 id="feedbackTitle">建议墙</h2>
@@ -374,11 +401,11 @@
 
   <script src="./vendor/pdf-lib.min.js"></script>
   <script src="./vendor/tesseract.min.js"></script>
-  <script src="./desktop.js?v=20261213-v0411"></script>
-  <script type="module" src="./feedback.js?v=20261213-v0411"></script>
-  <script type="module" src="./app.js?v=20261213-v0411"></script>
-  <script type="module" src="./usage.js?v=20261213-v0411"></script>
-  <script type="module" src="./updater.js?v=20261213-v0411"></script>
+  <script src="./desktop.js?v=20261213-v0412"></script>
+  <script type="module" src="./feedback.js?v=20261213-v0412"></script>
+  <script type="module" src="./app.js?v=20261213-v0412"></script>
+  <script type="module" src="./usage.js?v=20261213-v0412"></script>
+  <script type="module" src="./updater.js?v=20261213-v0412"></script>
 <dialog id="tourWorkspace" class="tour-workspace" aria-label="虚拟发票操作引导"><div id="tourLoading" role="status">正在准备虚拟票据…<button id="tourLoadingClose" type="button" class="panel-close" aria-label="退出引导">×</button></div><iframe id="tourFrame" title="虚拟发票演练"></iframe></dialog>
 <div id="tourSpotlight" class="tour-spotlight" aria-hidden="true" hidden></div>
 <aside id="tourCard" class="tour-card" aria-labelledby="tourHeading" hidden>

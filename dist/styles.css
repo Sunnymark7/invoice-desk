@@ -1995,3 +1995,66 @@ body.has-files #resultsPanel::after{opacity:.055;z-index:-1}
 #wallHide{margin:0;width:17px;height:17px;accent-color:#08786b}
 #wallItems article .wall-manage{margin:0 0 0 2px;padding:4px 12px;min-height:34px;background:#e3f4ef;color:#066456}
 #wallItems article .wall-manage:hover{background:#cfece4}
+
+/* Project switcher occupies the existing heading; cards stay in the same viewport. */
+.project-switch{display:inline-flex;gap:8px;align-items:center;max-width:100%;height:43px;padding:0 12px;border-radius:12px;background:white;border:1px solid #d5e5e2;box-shadow:0 3px 9px #16453608;font:inherit;color:#1a574f;cursor:pointer;vertical-align:middle}
+.project-switch span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:600 15px/1.4 system-ui,sans-serif}
+.project-switch svg{flex:0 0 20px;width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round}
+.project-switch svg:last-child{width:15px;flex-basis:15px}
+.project-switch:hover{background:#edf9f6;border-color:#7abbaf}
+#homeProjects{position:fixed;z-index:28;left:24px;top:10px;max-width:min(29vw,310px)}
+.finance-active #homeProjects,.tour-demo #homeProjects,.tour-demo #projectSelected{display:none}
+#batchProjects{max-width:min(26vw,320px)}
+.workspace-fixed .workspace-heading h1:has(#batchProjects){min-width:0;overflow:hidden}
+.workspace-fixed .workspace-heading h1 #batchProjects{max-width:100%}
+#projectsDialog{width:min(920px,calc(100vw - 44px));border-radius:20px;overflow:hidden;color:#1d3937}
+#projectsDialog[open]{display:grid;height:min(650px,calc(100dvh - 40px));grid-template-rows:auto minmax(0,1fr)}
+.projects-top,.projects-filter,.project-row{display:flex;align-items:center;gap:10px}
+.projects-top{padding:14px 18px 14px 24px;border-bottom:1px solid #dee9e6}
+.projects-top h2{margin:0 auto 0 0;font-size:20px}
+#projectsDialog .primary-button{min-height:43px;border-radius:11px;padding:9px 16px;background:#08766a;color:white;border:0;font-size:15px;white-space:nowrap}
+#projectsDialog .primary-button:hover{background:#055d55}
+.projects-content{display:grid;grid-template-columns:minmax(0,1fr) minmax(315px,38%);min-height:0}
+.projects-library{display:flex;flex-direction:column;min-height:0;background:#f4f8f7;border-right:1px solid #d9e6e2}
+.projects-filter{padding:16px 20px 12px;gap:6px}
+#projectsDialog input:not([type=checkbox]),#projectsDialog select,#projectsDialog textarea{font:inherit;font-size:15px;font-weight:400;color:#1d3937;min-height:42px;padding:9px 12px;background:white;border:1px solid #c9dcd7;border-radius:10px;min-width:0;width:100%;box-sizing:border-box;resize:vertical}
+#projectsDialog #projectSearch{margin-left:auto;width:min(48%,245px);font-size:14px}
+.projects-filter button,.project-row button{color:#47625e;background:transparent;border:0;border-radius:9px;padding:7px 12px;min-height:38px;font-size:14px;font-weight:550;cursor:pointer;white-space:nowrap}
+#projectsDialog :focus-visible,.project-switch:focus-visible{outline:3px solid #078272;outline-offset:2px}
+.projects-filter button:hover,.project-row button:hover{background:#edf4f3;color:#075b53}
+.projects-filter [aria-pressed=true],.project-row button.project-open{background:#ddf2ec;color:#056458}
+#projectList{overflow:auto;padding:2px 19px 19px;scrollbar-width:thin}
+.project-entry{background:white;border:1px solid #dbe7e4;border-radius:14px;margin-bottom:12px;padding:14px 18px 12px;overflow-wrap:anywhere}
+.project-entry.current{border-color:#4caa9a;box-shadow:inset 3px 0 0 #289586}
+#projectsDialog h3{font-size:17px;color:#203f3d;margin:0;line-height:1.5}
+.project-row{font-size:14px;flex-wrap:wrap;gap:8px;color:#526b67}
+.project-row strong{color:#183d39;font-size:21px;letter-spacing:-.4px;margin:4px 6px 4px 0;font-variant-numeric:tabular-nums}
+.project-state,.project-current{white-space:nowrap;font-size:13px;padding:3px 7px;border-radius:6px;background:#edf2f5;color:#45616d}
+.project-current{color:#016452;background:#e0f4ed}
+.project-pending{color:#95571d}
+.project-row .project-danger{color:#a23e31}
+.project-row button:last-child{margin-left:auto}
+.project-note,.project-empty{margin:5px 0;font-size:14px;color:#506d68;line-height:1.6;white-space:pre-wrap}
+.project-empty{text-align:center;padding-top:70px}
+.project-actions{border-top:1px solid #edf2f1;padding-top:9px;margin-top:8px}
+#projectForm{display:flex;flex-direction:column;gap:15px;padding:22px;overflow:auto;scrollbar-width:thin}
+#projectForm>label{display:grid;gap:7px;font-size:14px;font-weight:550}
+#projectForm #projectCopyRow{display:flex;align-items:center;cursor:pointer}
+#projectCopy{accent-color:#08766a;width:17px;height:17px}
+#projectMessage{font-size:14px;color:#884419;overflow-wrap:anywhere}
+#projectMessage:empty{display:none}
+#projectSubmit{margin-top:auto}
+@media(max-width:1080px){
+  #homeProjects{max-width:22vw;left:14px}
+  #batchProjects{padding:0 6px;gap:5px}
+  #batchProjects svg:first-child{display:none}
+  #batchProjects span{font-size:14px}
+}
+@media print{#homeProjects{display:none}}
+
+#financeTitle{min-width:5em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#batchExportTitle{overflow-wrap:anywhere}
+#projectsDialog .project-row .project-open{margin-left:auto}
+
+#guideTopics{max-height:clamp(350px,56vh,416px);overflow:auto;scrollbar-width:thin}
+@media(max-height:715px){#guideTopics{gap:3px;padding-block:10px}#guideTopics button{min-height:44px}}

@@ -2,12 +2,22 @@
   <img src="dist/assets/yuansi-brand.png" width="420" alt="Ysneuro 元思科技">
   <h1>票据台 · Ysneuro</h1>
   <p>把零散票据整理成一份可核对、可追溯的报销材料。</p>
-  <p><a href="https://sunnymark7.github.io/invoice-desk/">打开网页版</a> · <a href="https://github.com/Sunnymark7/invoice-desk/releases/tag/v0.4.11">下载 Windows 版</a> · <a href="docs/known-issues.md">已知问题</a></p>
+  <p><a href="https://sunnymark7.github.io/invoice-desk/">打开网页版</a> · <a href="https://github.com/Sunnymark7/invoice-desk/releases/tag/v0.4.12">下载 Windows 版</a> · <a href="docs/known-issues.md">已知问题</a></p>
 </div>
 
 票据在本机解析，支持 **PDF、OFD、JPG、PNG、WebP**。浏览器打开即可使用，也提供 Windows 桌面版。当前发布者标识为 **Ysneuro**。
 
 首次使用时可选 **6 步快速上手**，也可直接导入自己的票据。在首页右上角「操作引导」或工作区「功能说明」中选择专项练习或完整演练。练习只用虚拟票据，退出后返回原页面。
+
+## 项目管理
+
+点左上角 **项目管理**，输入项目名后点「创建并打开」。直接导入新票据，或在原批次勾选票据后点 **加入项目**。原来的批次可从「临时批次」打开。项目列表支持按名称、备注和报销进度搜索。
+
+- **分开核对**　项目与原批次各自保存。复制票据会保留原件、核对记录和所选页，之后的修改互不影响。跨项目报销时请自行核对同票，避免重复提交。
+- **按项目导出**　在项目卡片点「导出」会打开该项目并选择 PDF、Excel 或两者。Excel 明细的「部门/项目」自动填入项目名，附件单列。
+- **归档与恢复**　可把报销完成的项目归档。到「已归档」中可恢复或确认永久删除。删除项目不会移除其他项目和磁盘上的原始文件。
+
+项目只保存在当前浏览器或桌面端。清理应用数据或更换电脑前，请先导出需要保留的资料。
 
 ## 公开建议墙
 
@@ -84,7 +94,7 @@ Windows 桌面版支持 **柠檬云 API 查验**。新版财务审查在顶部�
 
 ## Windows 下载与更新
 
-首次安装可在网页版右上角或 [Windows v0.4.11](https://github.com/Sunnymark7/invoice-desk/releases/tag/v0.4.11) 下载安装包。已安装支持自动更新的版本时，启动后会检查已签名的新版。
+首次安装可在网页版右上角或 [Windows v0.4.12](https://github.com/Sunnymark7/invoice-desk/releases/tag/v0.4.12) 下载安装包。已安装支持自动更新的版本时，启动后会检查已签名的新版。
 
 - 每次启动桌面版都会检查更新；没有更新时右上角只显示版本号，有更新则弹窗提示。正在核对票据时，提示会等核对窗口关闭后再出现。
 - 安装器使用 Ysneuro Logo，软件图标保持原样。首次安装优先选择可用的本机 D 盘：`D:\Ysneuro\InvoiceDesk`；没有可用 D 盘时使用当前用户的默认目录。升级保留原安装路径，也可手动选择。
