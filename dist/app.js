@@ -1,12 +1,12 @@
-import { travelEvidence, travelInvoiceFields, matchTravel } from './travel.js?v=0416';
-import { readArchive } from './import-zip.js?v=0416';
-import { cachedShared, checkShared, sharedQuota } from './shared-verification.js?v=0416';
+import { travelEvidence, travelInvoiceFields, matchTravel } from './travel.js?v=0417';
+import { readArchive } from './import-zip.js?v=0417';
+import { cachedShared, checkShared, sharedQuota } from './shared-verification.js?v=0417';
 import * as pdfjsLib from './vendor/pdf.min.mjs';
 import { getDocument as getOfdDocument } from './vendor/ofdjs.js';
 import { loadDraft, saveDraft, deleteDraft, getProjects, changeProject } from './draft-store.js?v=0414';
 import { exportPrefix, projectStats } from './project-data.js?v=0414';
 import { mountProjects } from './projects.js?v=0414';
-import { extractFinance, financeKey, invoiceTypeLabels, financeAssessment, financeNeedsReview, financialTotals, verificationLabel, verificationKey, verificationResult, migrateVerification, financeOriginalFile, isFinanceAttachment, apiIdentity, apiVerification, planVerification, wasUnsentShared } from './finance.js?v=0416';
+import { extractFinance, financeKey, invoiceTypeLabels, financeAssessment, financeNeedsReview, financialTotals, verificationLabel, verificationKey, verificationResult, migrateVerification, financeOriginalFile, isFinanceAttachment, apiIdentity, apiVerification, planVerification, wasUnsentShared } from './finance.js?v=0417';
 import { createScanReader } from './ocr-client.js?v=20261213-v0410';
 import { clipboardFiles, isTextPasteTarget } from './import-clipboard.js?v=20261125-finance-page';
 import { auditInvoices } from './audit-plugin.js?v=20261213-v0410';
@@ -3008,94 +3008,95 @@ function openTravelPlan(skips=[],ids=null){
   if(isLocked() || previewDirty || financeDirty)return;
   const rows=state.records.filter(r=>(!ids || ids.has(r.fileId)) && !isMileageRecord(r));
   const plan=matchTravel(rows,state.units);
-  const {groups,loose,unmatched,redPairs,conflicts}=plan;
+  const {requests,entries,unmatched,redPairs,conflicts}=plan;
   const excluded=[...redPairs,...conflicts];
-  const entries=[...groups.flatMap(g=>g.entries),...loose];
-  if(!ids && !entries.length && !groups.length && !unmatched.length)return toast('没有可整理的未成组票据');
-  if(!groups.length && !entries.some(e=>e.rows.length>1) && !skips.length && !unmatched.length)return toast('没有匹配到申请和相关附件');
   const matched=entries.filter(e=>e.rows.length>1);
+  const independent=entries.filter(e=>e.rows.length===1);
+  if(!matched.length && !skips.length && !unmatched.length && !requests.length)
+    return toast(entries.length?'已保留独立发票，无需成组':'没有可整理的未成组票据');
+  const refs=new Map(requests.map((r,i)=>[r,i+1]));
   const date=d=>d?.slice(5)||'日期待核对';
-  const labels=new Map(groups.map(({request,info},i)=>[request,(i+1)+' · '+(info.city||'申请')+' '+date(info.start)+' 至 '+date(info.end)]));
   const lines=es=>es.map(e=>{
     const first=e.rows[0], others=e.rows.slice(1);
-    const references=e.requests.map(r=>groups.findIndex(g=>g.request===r)+1).join('、');
+    const references=e.requests.map(r=>refs.get(r)).join('、');
     const extra=excluded.filter(pair=>pair.primary===first).map(p=>p.secondary.amount<0?'原抬头红票':'同航班代订票');
-    const flags=[...e.warnings,...extra].join(' · ');
-    const segments=e.segments.map(s=>'<small class="travel-leg">'+escapeHtml(s.day.slice(5)+' '+s.time+' '+s.city+' · '+(s.ref?'申请 '+s.ref:'待核对')+(s.outside?' · 超出时段':''))+'<b>¥'+money.format(s.amount)+'</b></small>').join('');
+    const flags=[...e.warnings.filter(w=>w!=='跨申请'),...extra].join(' · ');
+    const segments=e.segments.map(s=>'<small class="travel-leg">'+escapeHtml(travelSegmentLabel(s,date(s.day)))+'<b>¥'+money.format(s.amount)+'</b></small>').join('');
     const names=e.rows.map(r=>r.source+' 第'+r.page+'页').join(' / ');
-    return '<li title="'+escapeHtml(names)+'"><span>'+escapeHtml(e.days.map(date).join('、')||'待核对')+'</span><span>'+
+    return '<li title="'+escapeHtml(names)+'"><span>'+escapeHtml(e.days.map(date).join('、')||(first.date?'开票 '+date(first.date):'—'))+'</span><span>'+
       escapeHtml(first.seller || first.source)+(others.length?' ＋ '+others.length+' 份关联资料':'')+
-      (e.requests.length>1?'<small>关联申请 '+references+'</small>':'')+
+      (references?'<small>关联申请 '+references+(e.uncovered.length?' · 部分行程独立保留':'')+'</small>':'')+
       (flags?'<em>'+escapeHtml(flags)+'</em>':'')+segments+'</span><b>¥'+money.format(first.amount)+'</b></li>';
   }).join('');
   const section=(title,es,open=false)=>'<details'+(open?' open':'')+'><summary>'+escapeHtml(title)+'<b>'+es.length+' 笔</b></summary><ul>'+lines(es)+'</ul></details>';
   const files=(title,names)=>names.length?'<details><summary>'+title+'<b>'+names.length+' 份</b></summary><ul>'+names.map(n=>'<li>'+escapeHtml(n)+'</li>').join('')+'</ul></details>':'';
-  el('travelSummary').textContent=(ids?'本次导入 · ':'未成组 · ')+groups.length+' 份申请 · '+entries.length+' 笔费用 · 预计计入 ¥'+money.format(entries.reduce((n,e)=>n+Math.round(e.rows[0].amount*100),0)/100);
+  el('travelSummary').textContent=(ids?'本次导入 · ':'未成组 · ')+entries.length+' 笔费用 · '+matched.length+' 组关联资料 · 预计计入 ¥'+money.format(entries.reduce((n,e)=>n+Math.round(e.rows[0].amount*100),0)/100);
   const outside=rows.filter(r=>r.binding || (!r.included && r.status!=='attachment'));
   el('travelList').innerHTML=(excluded.length?'<p>确认后保留原件，另列 '+redPairs.length+' 张旧抬头红票和 '+conflicts.length+' 张疑似重复的代订票，不计入金额。请核对后确认。</p>':'')+
-    groups.map(g=>{
-      const shared=loose.filter(e=>e.requests.includes(g.request)).length;
-      const label=labels.get(g.request)+(g.info.approved?'':' · 未确认通过')+(shared?' · 另关联 '+shared+' 笔':'');
-      return section(label,g.entries);
-    }).join('')+
-    (loose.length?section(groups.length?'跨申请或待核对 · 每张票只计一次':'发票与相关附件',loose,true):'')+
-    files('未能配对的附件',unmatched.map(r=>r.source))+
+    (matched.length?section('发票与对应凭证',matched,true):'')+
+    (independent.length?section('独立发票',independent,!matched.length):'')+
+    files('申请单',requests.map(r=>'申请 '+refs.get(r)+' · '+r.source))+
+    files('独立附件',unmatched.map(r=>r.source))+
     files('已成组或未计入，保持原样',outside.map(r=>r.source))+
     files('未导入的表格、汇总件及其他格式',skips);
-  el('travelApply').disabled=!matched.length&&!groups.some(g=>g.entries.length);
-  travelPlan={...plan,labels};
+  el('travelApply').hidden=!matched.length;
+  el('travelCancel').textContent=matched.length?'保留原顺序':'完成';
+  travelPlan={...plan,refs};
   el('travelDialog').showModal();
   el('travelList').scrollTop=0;
 }
 
+function travelSegmentLabel(s,day){
+  return day+' '+s.time+' '+s.city+(s.ref?' · 申请 '+s.ref:'')+(s.outside?' · 超出申请时段':'');
+}
+
 function applyTravelPlan(){
   if(!travelPlan||isLocked())return;
-  const {groups,loose,conflicts,redPairs,labels}=travelPlan;
+  const {entries,conflicts,redPairs,refs}=travelPlan;
   let number=Math.max(0,...state.records.map(r=>r.binding?.number||0));
-  const order=[];
-  function bind(rows,label){
-    order.push(...rows);
-    if(rows.length<2)return;
-    const id=crypto.randomUUID();
-    number++;
-    rows.forEach((r,order)=>{r.binding={id,number,order};r.travelLabel=label;});
+  const anchors=new Map(),attached=new Set(),pages=new Map();
+  for(const unit of state.units){
+    if(!pages.has(unit.recordId))pages.set(unit.recordId,[]);
+    pages.get(unit.recordId).push(unit);
   }
   for(const {secondary} of [...conflicts,...redPairs]){
     secondary.included=false;
     secondary.status='review';
     secondary.reviewReason=secondary.amount<0?'关联旧抬头红票，已保留换开票，请复核。':'同航班同日同额，已计航空电子客票，请核对代订票。';
   }
-  for(const g of groups){
-    bind([g.request,...g.entries.flatMap(e=>e.rows)],labels.get(g.request));
-  }
-  for(const e of loose){
-    const refs=e.requests.map(r=>groups.findIndex(g=>g.request===r)+1);
-    bind(e.rows,(refs.length?'关联 '+refs.join('、')+' · ':'')+e.warnings.join(' · '));
-  }
-  for(const e of [...groups.flatMap(g=>g.entries),...loose]){
-    const r=e.rows[0];
-    if(e.segments.length){
-      r.travelSegments=e.segments.map(s=>s.day+' '+s.time+' '+s.city+' · '+(s.ref?'申请 '+s.ref:'待核对')+' ¥'+money.format(s.amount)+(s.outside?'（超出申请时段）':''));
+  for(const e of entries){
+    const [invoice,...extras]=e.rows;
+    if(extras.length){
+      const id=crypto.randomUUID();
+      number++;
+      e.rows.forEach((r,order)=>{r.binding={id,number,order};});
+      anchors.set(invoice.id,e.rows);
+      extras.forEach(r=>attached.add(r.id));
     }
-    if(e.warnings.length){
-      if(e.warnings.some(w=>/不一致|不在申请期|申请重叠/.test(w))){
-        r.reviewReason=[r.reviewReason,...e.warnings].filter(Boolean).join(' · ');
-        r.status='review';r.confirmed=false;
-      }
-      r.travelLabel=[r.travelLabel||'',...e.warnings.filter(w=>!r.travelLabel?.includes(w))].filter(Boolean).join(' · ');
+    const notes=[];
+    if(e.requests.length)notes.push('关联申请 '+e.requests.map(r=>refs.get(r)+' · '+r.source).join('、'));
+    if(e.requests.length && e.uncovered.length)notes.push('部分行程独立保留');
+    notes.push(...e.warnings.filter(w=>w!=='跨申请'));
+    notes.push(...e.segments.map(s=>travelSegmentLabel(s,s.day)+' ¥'+money.format(s.amount)));
+    if(notes.length)invoice.travelSegments=notes;
+  }
+  // Anchor each set at its invoice. Unrelated invoices, applications and
+  // manual groups keep their relative positions, including multi-page PDFs.
+  const arranged=[];
+  for(const u of state.units){
+    if(attached.has(u.recordId))continue;
+    const group=anchors.get(u.recordId);
+    if(!group)arranged.push(u);
+    else if(pages.get(u.recordId)[0]===u){
+      for(const r of group)arranged.push(...pages.get(r.id));
     }
   }
-  const rank=new Map(order.map((r,i)=>[r.id,i]));
-  const first=state.units.findIndex(u=>rank.has(u.recordId));
-  const moved=state.units.filter(u=>rank.has(u.recordId)).sort((a,b)=>rank.get(a.recordId)-rank.get(b.recordId));
-  const rest=state.units.filter(u=>!rank.has(u.recordId));
-  rest.splice(first,0,...moved);
-  state.units=rest;
+  state.units=arranged;
   selectedRecords.clear();selectionAnchor='';
   setOrderMode('manual');syncRecordsToUnits();
   el('travelDialog').close();
   render();
-  toast('已按申请日期整理，跨申请票据单独保留');
+  toast('已配对 '+anchors.size+' 组，保留发票顺序');
 }
 
 function autoArrangeFiles(silent = false) {

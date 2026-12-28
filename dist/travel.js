@@ -12,6 +12,7 @@ function dates(text) {
 const fieldDate=(text,label)=>dates(text.split(label)[1]?.slice(0,11)||'')[0] || '';
 const flightCode=text=>text.match(/\b([A-Z]{2}\d{3,4})\b/)?.[1] || '';
 const fare=(text,re)=>Number(text.match(re)?.[1])||null;
+const orderNumber=text=>text.match(/(?:订单编号|订单号|交易单号|采购单号):?([A-Z0-9-]{8,40})(?![A-Z0-9-])/i)?.[1];
 function support(kind,label,days=[],extra={}) {
   return {kind,label,days:unique(days),...extra};
 }
@@ -55,6 +56,14 @@ export function travelEvidence(text) {
     return support('request',(/外出/.test(t.slice(0,40))?'外出':'出差')+'申请 · '+city, [start], {start,end,approved,city,person,startTime,endTime});
   }
   if(/电子发票.{0,5}(?:航空运输|铁路电子客票)|价税合计/.test(t))return null;
+  // A coincident date or amount never links a purchase to a trip.
+  const doc=t.match(/^[\u4e00-\u9fa5]{0,12}?(订单详情|支付凭证|付款凭证|购物清单|采购清单|送货单|销售清单|交易详情)/);
+  if(doc && !/电子发票|增值税|开票日期/.test(t)){
+    const number=t.match(/发票(?:号码|号):?(\d{20})(?!\d)/)?.[1];
+    const order=orderNumber(t);
+    if(number || order)return support('support',doc[1],[],{number,order,
+      amount:fare(t,/(?:实付金额|支付金额|合计金额|订单金额):?¥?(\d+(?:\.\d{1,2})?)/)});
+  }
   if(t.includes('结账单')&&t.includes('入住日期')&&t.includes('离店日期')){
     const start=fieldDate(t,/入住日期:?/),end=fieldDate(t,/离店日期:?/);
     return support('stay','酒店结账单',[start],{start,end,amount:fare(t,/消费合计:?¥?(\d+(?:\.\d{1,2})?)/),person:t.match(/客人姓名:?(.{2,15}?)房间号/)?.[1]});
@@ -131,8 +140,9 @@ function invoiceMeta(r,text) {
 
 function score(a,b) {
   const m=a.info,n=b.info;
-  if(n.amount && money(n.amount)!==money(a.r.amount))return 0;
+  if(n.amount!=null && money(n.amount)!==money(a.r.amount))return 0;
   if(n.number)return n.number===a.r.number?100:0;
+  if(n.kind==='support')return n.order && n.order===a.order?95:0;
   if(n.kind!==m.kind)return 0;
   if(n.kind==='stay'&&n.amount){
     if(m.start)return n.start===m.start && (!m.end||n.end===m.end)?90:0;
@@ -152,10 +162,13 @@ function score(a,b) {
 
 function requestFor(days,requests,text,person) {
   const found=new Set();
-  const warnings=[];
+  const warnings=[], uncovered=[];
   for(const day of days){
     let choices=requests.filter(({info:i})=>i.approved && i.start && i.end && day>=i.start && day<=i.end);
-    if(person && choices.length){
+    // An application is optional. A date outside all supplied applications is
+    // independent, even when another date on the same receipt has a match.
+    if(!choices.length){uncovered.push(day);continue;}
+    if(person){
       choices=choices.filter(({info:i})=>!i.person||i.person===person);
       if(!choices.length){warnings.push('住客与申请人不一致');continue;}
     }
@@ -166,11 +179,10 @@ function requestFor(days,requests,text,person) {
       if(city.length===1)choices=city;
     }
     if(choices.length===1)found.add(choices[0]);
-    else warnings.push(day.slice(5)+(choices.length?' 申请重叠':' 不在申请期'));
+    else warnings.push(day.slice(5)+' 申请重叠');
   }
-  if(!days.length)warnings.push('缺少实际日期');
   if(found.size>1)warnings.push('跨申请');
-  return {found:[...found],warnings};
+  return {found:[...found],warnings,uncovered};
 }
 
 // A receipt can reference several applications but has one physical position.
@@ -184,19 +196,19 @@ export function matchTravel(records,units) {
   const rows=records.filter(r=>!r.binding&&pages.has(r.id)).map(r=>{
     const text=pages.get(r.id).map(u=>u.text).join('\n');
     const info=travelEvidence(text) || (r.status!=='attachment'?invoiceMeta(r,text):{kind:'other',days:[]});
-    return {r,info,text,extras:[]};
+    return {r,info,text,order:orderNumber(compact(text)),extras:[]};
   });
   const requests=rows.filter(v=>v.info.kind==='request').sort((a,b)=>a.info.start.localeCompare(b.info.start));
   const bills=rows.filter(v=>v.r.included && Number.isFinite(v.r.amount) && v.r.status!=='attachment');
   const evidence=rows.filter(v=>v.r.status==='attachment' && !['request','other'].includes(v.info.kind));
-  const groups=[],loose=[],paired=new Set();
+  const entries=[],paired=new Set();
   const attach=(bill,other)=>{bill.extras.push(other);paired.add(other);};
   let previousAir=null;
   for(const b of evidence){
     const candidates=bills.map(a=>({a,points:score(a,b)})).filter(v=>v.points).sort((x,y)=>y.points-x.points);
     if(!candidates.length || candidates[0].points===candidates[1]?.points)continue;
     const {a}=candidates[0];
-    if(b.info.kind!=='air' && evidence.some(other=>other!==b && other.info.kind===b.info.kind && score(a,other)>=candidates[0].points))continue;
+    if(!['air','support'].includes(b.info.kind) && evidence.some(other=>other!==b && other.info.kind===b.info.kind && score(a,other)>=candidates[0].points))continue;
     attach(a,b);
   }
   // A merged PDF may contain several unrelated itineraries.
@@ -228,7 +240,7 @@ export function matchTravel(records,units) {
       attach(positive[0],red);
     }
   }
-  const pools=new Map(requests.map(r=>[r,[]]));
+  // Preserve invoice order. Applications are references, never group keys.
   for(const bill of bills){
     if(paired.has(bill))continue;
     const evidence=bill.extras.filter(b=>b.r.status==='attachment');
@@ -236,21 +248,14 @@ export function matchTravel(records,units) {
     const days=bill.info.kind==='air'&&bill.info.days.length?bill.info.days:actual.length?actual:bill.info.days;
     const context=evidence.length && bill.info.kind!=='air'
       ? evidence.map(v=>v.text.split(/交易金额|运单金额/).at(-1)).join(' ') : bill.text;
-    const {found,warnings}=requests.length ? requestFor(days,requests,compact(context),evidence.find(v=>v.info.person)?.info.person) : {found:[],warnings:[]};
+    const {found,warnings,uncovered}=requestFor(days,requests,compact(context),evidence.find(v=>v.info.person)?.info.person);
     const stay=evidence.find(v=>v.info.kind==='stay');
-    if(!evidence.length && ['taxi','toll','stay','express'].includes(bill.info.kind))warnings.push('缺少匹配附件');
     if(stay && found.length===1 && stay.info.end>found[0].info.end)warnings.push('离店跨期');
     bill.extras.sort((a,b)=>a.r.fileId===b.r.fileId?a.r.page-b.r.page:records.indexOf(a.r)-records.indexOf(b.r));
     const rows=[bill,...bill.extras].map(v=>v.r);
     const segments=evidence.flatMap(v=>v.info.segments||[]).map(seg=>segmentRef(seg,requests));
-    const entry={rows,days,requests:found.map(v=>v.r),warnings,segments};
-    if(found.length===1 && !warnings.some(w=>/不在申请期|重叠/.test(w)))pools.get(found[0]).push(entry);
-    else loose.push(entry);
-  }
-  const order=(a,b)=>(a.days[0]||'9999').localeCompare(b.days[0]||'9999');
-  for(const [request,entries] of pools){
-    groups.push({request:request.r,info:request.info,entries:entries.sort(order)});
+    entries.push({rows,days,requests:found.map(v=>v.r),warnings,segments,uncovered});
   }
   const unmatched=rows.filter(v=>v.r.status==='attachment'&&v.info.kind!=='request'&&!paired.has(v)).map(v=>v.r);
-  return {groups,loose:loose.sort(order),unmatched,conflicts,redPairs};
+  return {requests:requests.map(v=>v.r),entries,unmatched,conflicts,redPairs};
 }
