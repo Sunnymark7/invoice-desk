@@ -1,4 +1,4 @@
-import {wasUnsentShared} from './finance.js?v=0417';
+import {wasUnsentShared} from './finance.js?v=0418';
 const endpoint = 'https://invoice-desk-verify.sunnymark7-invoice-desk.workers.dev/verify';
 const options = {credentials:'omit', referrerPolicy:'no-referrer', cache:'no-store', redirect:'error'};
 const keys = ['number','code','date','gross','net'];

@@ -22,6 +22,9 @@ for (let i=4; i<process.argv.length; i+=2) {
   const [from,previousExe]=process.argv.slice(i,i+2);
   if (!/^\d+\.\d+\.\d+$/.test(from) || !previousExe || from === config.version) throw new Error('Pass previous version and installed executable');
   const base = await fs.readFile(previousExe);
+  // Tauri restores the build directory's UNK marker after NSIS packaging.
+  // A patch for those bytes passes local replay but never matches installed clients.
+  if (base.includes('BUNDLE_TYPE_VAR_UNK')) throw new Error('Use the installed NSIS executable for ' + from);
   const patch = createDelta(base, bytes);
   if (patch.length < bytes.length * 0.9) {
     const filename = name + '.from-' + from + '.delta';

@@ -2,7 +2,7 @@
   <img src="dist/assets/yuansi-brand.png" width="420" alt="Ysneuro 元思科技">
   <h1>票据台 · Ysneuro</h1>
   <p>把零散票据整理成一份可核对、可追溯的报销材料。</p>
-  <p><a href="https://sunnymark7.github.io/invoice-desk/">打开网页版</a> · <a href="https://github.com/Sunnymark7/invoice-desk/releases/tag/v0.4.17">下载 Windows 版</a> · <a href="docs/known-issues.md">已知问题</a></p>
+  <p><a href="https://sunnymark7.github.io/invoice-desk/">打开网页版</a> · <a href="https://github.com/Sunnymark7/invoice-desk/releases/tag/v0.4.18">下载 Windows 版</a> · <a href="docs/known-issues.md">已知问题</a></p>
 </div>
 
 票据在本机解析，支持 **PDF、OFD、JPG、PNG、WebP**。浏览器打开即可使用，也提供 Windows 桌面版。当前发布者标识为 **Ysneuro**。
@@ -104,7 +104,7 @@
 
 ## Windows 下载与更新
 
-首次安装可在网页版右上角或 [Windows v0.4.17](https://github.com/Sunnymark7/invoice-desk/releases/tag/v0.4.17) 下载安装包。已安装支持自动更新的版本时，启动后会检查已签名的新版。
+首次安装可在网页版右上角或 [Windows v0.4.18](https://github.com/Sunnymark7/invoice-desk/releases/tag/v0.4.18) 下载安装包。已安装支持自动更新的版本时，启动后会检查已签名的新版。
 
 - 每次启动桌面版都会检查更新；没有更新时右上角只显示版本号，有更新则弹窗提示。正在核对票据时，提示会等核对窗口关闭后再出现。
 - 安装器使用 Ysneuro Logo，软件图标保持原样。首次安装优先选择可用的本机 D 盘：`D:\Ysneuro\InvoiceDesk`；没有可用 D 盘时使用当前用户的默认目录。升级保留原安装路径，也可手动选择。
@@ -154,7 +154,7 @@ npm run desktop:build
 node scripts/prepare-update.mjs <安装包路径> <更新说明路径> <上版版本号> <上版invoice-desk.exe路径>
 ```
 
-安装包位于默认的 `src-tauri/target/release/bundle/nsis/`；设置 `CARGO_TARGET_DIR` 时以实际输出为准。准备脚本在忽略的 `delivery/update-版本号/` 生成 EXE、`.sig`、`latest.json` 和 `SHA256.txt`，不自动上传。最后两个参数同时提供时，脚本会从上一版运行程序生成并回放校验差分包。补丁小于完整安装包的 90% 时，会额外生成 .delta 文件并写入更新清单。请保留各版打包时对应的运行程序供下次生成差分使用。
+安装包位于默认的 `src-tauri/target/release/bundle/nsis/`；设置 `CARGO_TARGET_DIR` 时以实际输出为准。准备脚本在忽略的 `delivery/update-版本号/` 生成 EXE、`.sig`、`latest.json` 和 `SHA256.txt`，不自动上传。最后两个参数同时提供时，脚本会从上一版运行程序生成并回放校验差分包。补丁小于完整安装包的 90% 时，会额外生成 .delta 文件并写入更新清单。请保留各版从 NSIS 安装包中提取或安装后的 `invoice-desk.exe`。构建目录的程序可能仍带有 `UNK` 标记，与实际安装版的哈希不同，会导致客户端回退到全量下载。
 
 私钥须保存在仓库外并安全备份，后续版本沿用同一密钥。源码、文档在 `main`，网页由 GitHub Actions 发布到 Pages；安装包和更新清单通过 Releases 分发。不将用户发票、草稿或签名私钥上传到仓库。
 

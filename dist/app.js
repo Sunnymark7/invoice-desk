@@ -1,12 +1,14 @@
-import { travelEvidence, travelInvoiceFields, matchTravel } from './travel.js?v=0417';
-import { readArchive } from './import-zip.js?v=0417';
-import { cachedShared, checkShared, sharedQuota } from './shared-verification.js?v=0417';
+import { LocalPdfAssets } from './pdf-assets.js';
+import { ThumbnailQueue } from './thumbnails.js?v=0418';
+import { travelEvidence, travelInvoiceFields, matchTravel } from './travel.js?v=0418';
+import { readArchive } from './import-zip.js?v=0418';
+import { cachedShared, checkShared, sharedQuota } from './shared-verification.js?v=0418';
 import * as pdfjsLib from './vendor/pdf.min.mjs';
 import { getDocument as getOfdDocument } from './vendor/ofdjs.js';
 import { loadDraft, saveDraft, deleteDraft, getProjects, changeProject } from './draft-store.js?v=0414';
 import { exportPrefix, projectStats } from './project-data.js?v=0414';
 import { mountProjects } from './projects.js?v=0414';
-import { extractFinance, financeKey, invoiceTypeLabels, financeAssessment, financeNeedsReview, financialTotals, verificationLabel, verificationKey, verificationResult, migrateVerification, financeOriginalFile, isFinanceAttachment, apiIdentity, apiVerification, planVerification, wasUnsentShared } from './finance.js?v=0417';
+import { extractFinance, financeKey, invoiceTypeLabels, financeAssessment, financeNeedsReview, financialTotals, verificationLabel, verificationKey, verificationResult, migrateVerification, financeOriginalFile, isFinanceAttachment, apiIdentity, apiVerification, planVerification, wasUnsentShared } from './finance.js?v=0418';
 import { createScanReader } from './ocr-client.js?v=20261213-v0410';
 import { clipboardFiles, isTextPasteTarget } from './import-clipboard.js?v=20261125-finance-page';
 import { auditInvoices } from './audit-plugin.js?v=20261213-v0410';
@@ -22,11 +24,9 @@ const routeParams = new URLSearchParams(window.location.search);
 const tourDemo = routeParams.get('tour') === 'demo';
 const state = { files: [], records: [], units: [], skippedPages: 0, duplicatePages: 0, invoiceKeys: new Set(), busy: false, exporting: false, exportKind: '', restoring: false, updating: false, activeView: 'review' };
 const canvasTasks = new WeakMap();
-const thumbnailCache = new Map();
+const thumbnails = new ThumbnailQueue();
 let sharedOcrWorker = null;
 let ocrInitializing = null;
-let thumbnailObserver;
-let thumbnailQueue = Promise.resolve();
 const deletedPages = [];
 let reviewFilter = 'all';
 let reviewType = '';
@@ -967,29 +967,6 @@ async function processFile(item, fileIndex, fileCount, batch = state, prepared =
   if (kind === 'ofd') return processOfdFile(item, bytes, fileIndex, fileCount, batch);
   if (kind !== 'pdf') throw new Error('Unsupported file format');
   return processPdfBytes(item, bytes, fileIndex, fileCount, null, batch, [], null, source);
-}
-
-// PDF.js creates a new document cache per invoice. Share only the bundled
-// CMaps, fonts and decoders. Transfer a copy so the cached buffer stays usable.
-const pdfAssetCache = new Map();
-class LocalPdfAssets {
-  constructor(paths) { this.paths = paths; }
-  async fetch({kind,filename}) {
-    if (!['cMapUrl','standardFontDataUrl','wasmUrl'].includes(kind) || !/^[\w.-]+$/.test(filename) || filename.includes('..'))
-      throw new Error('不支持的 PDF 资源');
-    const url = this.paths[kind] + filename;
-    let pending = pdfAssetCache.get(url);
-    if (!pending) {
-      pending = fetch(url).then(async response => {
-        if (!response.ok) throw new Error('PDF 资源读取失败');
-        return new Uint8Array(await response.arrayBuffer());
-      });
-      if (pdfAssetCache.size >= 32) pdfAssetCache.delete(pdfAssetCache.keys().next().value);
-      pdfAssetCache.set(url, pending);
-      pending.catch(() => { if (pdfAssetCache.get(url) === pending) pdfAssetCache.delete(url); });
-    }
-    return (await pending).slice();
-  }
 }
 
 // One reusable worker by default. A second is reserved for bounded lookahead
@@ -2082,7 +2059,7 @@ function renderInvoiceTable() {
   });
   el('invoiceCollection').dataset.layout = layoutMode;
   const body = el('invoiceBody');
-  thumbnailObserver?.disconnect();
+  thumbnails.disconnect();
   if (!state.records.length) {
     body.innerHTML = '<div class="collection-empty"><div class="empty-illustration"><span>票</span></div><strong>将 PDF 拖进窗口，开始整理</strong><p>也可以点击上方导入区域选择文件。</p></div>';
   } else if (!records.length) {
@@ -2877,17 +2854,7 @@ function moveGroupBefore(fromId, toId) {
 
 
 function observeListThumbnails(body) {
-  const draw = canvas => {
-    if (canvas.dataset.painting || canvas.dataset.painted || !canvas.isConnected) return;
-    const unit = state.units.find(item => item.id === canvas.dataset.thumb);
-    if (!unit) return;
-    canvas.dataset.painting = '1';
-    renderUnitThumbnail(unit, canvas).catch(error => console.warn('thumbnail', error)).finally(() => delete canvas.dataset.painting);
-  };
-  if (typeof IntersectionObserver !== 'undefined') {
-    thumbnailObserver ??= new IntersectionObserver(entries => entries.forEach(entry => { if (entry.isIntersecting) { thumbnailObserver.unobserve(entry.target); draw(entry.target); } }), { root: el('invoiceScroll'), rootMargin: '180px' });
-    body.querySelectorAll('[data-thumb]:not([data-painted])').forEach(canvas => thumbnailObserver.observe(canvas));
-  } else body.querySelectorAll('[data-thumb]').forEach(draw);
+  thumbnails.observe(el('invoiceScroll'), body.querySelectorAll('[data-thumb]:not([data-painted])'), state.units, state.files);
 }
 
 function moveInvoiceGroup(id, direction) {
@@ -2968,34 +2935,6 @@ function undoPageDelete() {
   el('invoiceBody').querySelector(`[data-unit-delete="${deletion.unit.id}"]`)?.focus({ preventScroll: true });
   toast('已恢复页面，并同步更新明细和合计');
   tour?.advance('undo','details');
-}
-
-async function renderUnitThumbnail(unit, canvas) {
-  const fileItem = state.files.find(item => item.id === unit?.fileId);
-  if (!fileItem?.pdfDoc || !canvas.isConnected) return;
-  const key = `${unit.fileId}:${unit.page}`;
-  if (!thumbnailCache.has(key)) {
-    const job = thumbnailQueue.then(async () => {
-      const page = await fileItem.pdfDoc.getPage(unit.page);
-      const viewport = page.getViewport({ scale: 1 });
-      const scale = Math.min(340 / viewport.width, 330 / viewport.height) * Math.min(2, window.devicePixelRatio || 1);
-      const renderViewport = page.getViewport({ scale });
-      const cached = document.createElement('canvas');
-      cached.width = Math.ceil(renderViewport.width);
-      cached.height = Math.ceil(renderViewport.height);
-      await page.render({ canvasContext: cached.getContext('2d'), viewport: renderViewport }).promise;
-      return cached;
-    });
-    thumbnailCache.set(key, job);
-    thumbnailQueue = job.catch(() => {});
-    job.catch(() => thumbnailCache.delete(key));
-  }
-  const cached = await thumbnailCache.get(key);
-  if (!canvas.isConnected) return;
-  canvas.width = cached.width;
-  canvas.height = cached.height;
-  canvas.getContext('2d').drawImage(cached, 0, 0);
-  canvas.dataset.painted = '1';
 }
 
 let travelPlan=null;
@@ -4955,7 +4894,7 @@ function resetBatch() {
   state.skippedPages = 0;
   state.duplicatePages = 0;
   state.invoiceKeys.clear();
-  thumbnailCache.clear();
+  thumbnails.clear();
   setOrderMode('import');
   fileInput.value = '';
   state.activeView = 'review';

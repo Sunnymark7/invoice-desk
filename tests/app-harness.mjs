@@ -30,6 +30,10 @@ export function loadApp() {
     loadDraft: async () => null, saveDraft: async () => {}, deleteDraft: async () => {} });
   const source = fs.readFileSync(new URL('../dist/app.js', import.meta.url), 'utf8').replace(/^import .*;$/gm, '')
     .replaceAll('import.meta.url', JSON.stringify(new URL('../dist/app.js', import.meta.url).href)).replace(/\n\/\/ Bootstrap[\s\S]*$/, '');
+  for (const name of ['pdf-assets', 'thumbnails']) {
+    const module = fs.readFileSync(new URL('../dist/' + name + '.js', import.meta.url), 'utf8');
+    vm.runInContext(module.replace('export class ', 'class ').replaceAll('import.meta.url', JSON.stringify(import.meta.url)), context);
+  }
   vm.runInContext(source, context);
   const run = source => vm.runInContext(source, context);
   run('toast = message => globalThis.lastToast = message; downloadBlob = (blob, name) => { globalThis.download = { blob, name }; };');
