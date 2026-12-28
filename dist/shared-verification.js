@@ -1,6 +1,20 @@
+import {wasUnsentShared} from './finance.js?v=0415';
 const endpoint = 'https://invoice-desk-verify.sunnymark7-invoice-desk.workers.dev/verify';
 const options = {credentials:'omit', referrerPolicy:'no-referrer', cache:'no-store', redirect:'error'};
 const keys = ['number','code','date','gross','net'];
+const failureMessages = {
+  credential:'共享密钥无效，请联系管理员或到税务官网核对。',
+  permission:'共享服务缺少查验权限，请联系管理员或到税务官网核对。',
+  limit:'柠檬云限流或额度不足，已停止提交。请到税务官网核对。',
+  provider:'柠檬云暂时无法处理请求，请到税务官网核对。',
+  rejected:'柠檬云未受理请求，请核对票面字段并到税务官网查验。',
+  redirect:'已阻止查验地址跳转，未向新地址发送数据。请到税务官网核对。',
+  timeout:'等待柠檬云回执超时，无法确认是否已受理。请到税务官网核对。',
+  network:'与柠檬云的连接中断，无法确认是否已受理。请到税务官网核对。',
+  invalid_response:'无法解析柠檬云回执，请到税务官网核对。',
+  no_invoice:'柠檬云未返回有效票面数据，请到税务官网核对。',
+  interrupted:'服务未保存到完整回执，请到税务官网核对。'
+};
 const messages = {
   service_error:'查验服务未完成请求，请到官网核对。本票不会再次扣减共享额度。',
   uncertain:'本票已提交，未取得明确回执。请到官网核对。',
@@ -29,7 +43,8 @@ function payload({number, code, date, gross, net, checkCode}) {
 function reconstruct(identity, request, result) {
   const {matched, ...rest} = result;
   const fields = Object.fromEntries(keys.filter(k=>matched.includes(k)).map(k=>[k,request[k]]));
-  return {...rest, identity, fields, shared:true, message:messages[result.status]||''};
+  const message = Object.hasOwn(failureMessages,result.reason) ? failureMessages[result.reason] : messages[result.status] || '';
+  return {...rest, identity, fields, shared:true, message};
 }
 
 export async function cachedShared(identity, invoice) {
@@ -37,6 +52,7 @@ export async function cachedShared(identity, invoice) {
     const stored = localStorage.getItem(await cacheKey(identity));
     if (!stored) return null;
     const {proof,result} = JSON.parse(stored);
+    if (wasUnsentShared({...result,shared:true})) return null;
     const request = payload(invoice);
     if (proof !== await digest(JSON.stringify(request))) return null;
     return reconstruct(identity, request, result);
@@ -50,13 +66,17 @@ export async function checkShared(identity, invoice) {
     response = await fetch(endpoint, {...options, method:'POST', body,
       headers:{'Content-Type':'application/json'}, signal:AbortSignal.timeout(35000)});
     data = await response.json();
-  } catch { throw '共享查验连接中断，结果未确认。可稍后读取结果或到官网核对。'; }
+  } catch (error) {
+    const reason = error?.name === 'TimeoutError' ? '连接共享查验服务超时' : '未收到共享查验服务的有效回复';
+    throw reason + '。可稍后再次确认，已提交的票据将读取原记录。';
+  }
   if (!response.ok) throw typeof data?.error === 'string' ? data.error : '共享查验暂不可用，请到官网核对。';
   if (data?.identity !== identity || !Number.isFinite(data.checkedAt) || !data.shared ||
       !['retrieved','notfound','inconsistent','uncertain','service_error'].includes(data.status))
     throw '查验回执异常，请到官网核对。';
   const matched = keys.filter(key=>request[key] && data.fields?.[key] === request[key]);
-  const result = {status:data.status, checkedAt:data.checkedAt, invoiceType:data.invoiceType||'', invoiceStatus:data.invoiceStatus||'',
+  const reason = ['uncertain','service_error'].includes(data.status) && Object.hasOwn(failureMessages,data.reason) ? data.reason : '';
+  const result = {status:data.status, reason, checkedAt:data.checkedAt, invoiceType:data.invoiceType||'', invoiceStatus:data.invoiceStatus||'',
     differences:keys.filter(k=>data.differences?.includes(k)), matched, complete:data.complete===true,
     cached:data.cached===true, stopBatch:data.stopBatch===true};
   try { localStorage.setItem(await cacheKey(identity),JSON.stringify({proof:await digest(body), result})); }

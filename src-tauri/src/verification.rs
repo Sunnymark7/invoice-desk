@@ -121,6 +121,8 @@ fn money(s: &str) -> Option<i64> {
 pub struct Receipt {
     pub identity: String,
     pub status: String,
+    #[serde(default)]
+    pub reason: String,
     pub message: String,
     pub checked_at: u64,
     pub fields: Value,
@@ -148,6 +150,7 @@ fn uncertain(identity: &str) -> Receipt {
     Receipt {
         identity: identity.into(),
         status: "uncertain".into(),
+        reason: "interrupted".into(),
         message:
             "已有提交记录，结果尚未确认；为避免重复调用，不再提交。可到服务商后台或税务官网核对。"
                 .into(),
@@ -376,44 +379,72 @@ fn value_text(value: &Value, name: &str) -> String {
         _ => String::new(),
     }
 }
+fn transport_failure(identity: &str, reason: &str) -> Receipt {
+    let mut r = uncertain(identity);
+    r.reason = reason.into();
+    r.message = match reason {
+        "timeout" => "等待柠檬云回执超时，无法确认是否已受理。请到税务官网核对。",
+        "network" => "与柠檬云的连接中断，无法确认是否已受理。请到税务官网核对。",
+        _ => "无法解析柠檬云回执，请到税务官网核对。",
+    }
+    .into();
+    r
+}
+
 fn parse_response(identity: &str, status: u16, body: &Value) -> Receipt {
     let mut r = uncertain(identity);
-    r.status = "service_error".into();
-    r.message =
-        format!("查验未完成（HTTP {status}），本票不重复调用；请核对服务权限或联系服务商。");
+    r.reason.clear();
     let code = body.get("code").and_then(Value::as_i64);
     if !(200..300).contains(&status) || code != Some(0) {
         let msg = value_text(body, "message");
-        // Only classify documented business phrases; a failure never proves a fake invoice.
-        if msg.contains("查无此票") {
+        // A transport or service error cannot be used as evidence against an invoice.
+        let (reason, explanation) = if (300..400).contains(&status) {
+            ("redirect", "已阻止查验地址跳转，请到税务官网核对。")
+        } else if status == 401 || msg.to_ascii_lowercase().contains("api key") {
+            ("credential", "密钥无效或已失效，请在柠檬云检查 API Key。")
+        } else if status == 403 || msg.contains("无权") || msg.contains("权限") {
+            (
+                "permission",
+                "请在柠檬云为此 API Key 绑定发票查验权限，无需重新登录税务局。",
+            )
+        } else if status == 429
+            || msg.contains("频繁")
+            || msg.contains("额度")
+            || msg.contains("限流")
+        {
+            (
+                "limit",
+                "服务限流或额度不足，已停止本批后续提交。请在柠檬云核对用量。",
+            )
+        } else if status >= 500 {
+            ("provider", "柠檬云暂时无法处理请求，请到税务官网核对。")
+        } else if msg.contains("查无此票") {
             r.status = "notfound".into();
-            r.message = "服务返回查无此票，请核对输入及数据更新时间；不等于假票。".into();
+            r.stop_batch = false;
+            r.message = "查无此票，请核对票面字段和数据更新时间。".into();
+            return r;
         } else if msg.contains("不一致") {
             r.status = "inconsistent".into();
-            r.message = "服务返回查验信息不一致，请对照原票复核。".into();
-        }
-        r.stop_batch = status >= 500
-            || [401, 403, 429].contains(&status)
-            || msg.contains("无权")
-            || msg.contains("权限")
-            || msg.contains("额度")
-            || msg.contains("频繁")
-            || msg.contains("API Key");
-        if status == 401 || msg.contains("API Key") {
-            r.message = "密钥无效或已失效，请在柠檬云检查 API Key；本票未重复提交。".into();
-        } else if status == 403 || msg.contains("无权") || msg.contains("权限") {
-            r.message="无权调用发票查验能力，请在柠檬云为此 API Key 绑定发票查验权限；无需重新登录税务局。本票不重复提交。".into();
-        } else if status == 429 || msg.contains("频繁") || msg.contains("额度") {
-            r.message =
-                "服务限流或额度不足，已停止本批后续提交。本票不重复调用，请在柠檬云核对用量。"
-                    .into();
-        }
+            r.stop_batch = false;
+            r.message = "查验信息不一致，请对照原票复核。".into();
+            return r;
+        } else {
+            (
+                "rejected",
+                "柠檬云未受理请求，请核对票面字段并到税务官网查验。",
+            )
+        };
+        r.status = "service_error".into();
+        r.reason = reason.into();
+        r.message = explanation.into();
         return r;
     }
     let data = &body["data"];
     let fields = &data["fppmxx"];
     if !fields.is_object() {
-        r.message = "服务未返回有效票面数据，结果未确认；本票不重复调用。".into();
+        r.status = "service_error".into();
+        r.reason = "no_invoice".into();
+        r.message = "柠檬云未返回有效票面数据，请到税务官网核对。".into();
         return r;
     }
     r.status = "retrieved".into();
@@ -475,15 +506,20 @@ async fn verify_once(
         Ok(response) => {
             let status = response.status().as_u16();
             if response.content_length().unwrap_or(0) > 2 * 1024 * 1024 {
-                uncertain(&identity)
+                transport_failure(&identity, "invalid_response")
             } else {
                 match response.json::<Value>().await {
                     Ok(body) => parse_response(&identity, status, &body),
-                    Err(_) => uncertain(&identity),
+                    Err(_) if !(200..300).contains(&status) => {
+                        parse_response(&identity, status, &Value::Null)
+                    }
+                    Err(e) if e.is_timeout() => transport_failure(&identity, "timeout"),
+                    Err(_) => transport_failure(&identity, "invalid_response"),
                 }
             }
         }
-        Err(_) => uncertain(&identity),
+        Err(e) if e.is_timeout() => transport_failure(&identity, "timeout"),
+        Err(_) => transport_failure(&identity, "network"),
     };
     persist(dir, &receipt)?;
     Ok(receipt)
@@ -501,6 +537,25 @@ mod tests {
             net: "100.00".into(),
             check_code: "12345678901234567890".into(),
         }
+    }
+    #[test]
+    fn failures_are_distinct_and_old_receipts_still_load() {
+        let mut old = serde_json::to_value(uncertain("test")).unwrap();
+        old.as_object_mut().unwrap().remove("reason");
+        assert_eq!(serde_json::from_value::<Receipt>(old).unwrap().reason, "");
+        for (status, reason) in [
+            (302, "redirect"),
+            (401, "credential"),
+            (403, "permission"),
+            (429, "limit"),
+            (503, "provider"),
+        ] {
+            let receipt = parse_response("test", status, &json!({"message":"不一致"}));
+            assert!(receipt.stop_batch);
+            assert_eq!(receipt.status, "service_error");
+            assert_eq!(receipt.reason, reason);
+        }
+        assert_eq!(transport_failure("test", "timeout").status, "uncertain");
     }
     #[test]
     fn identity_survives_renames_and_field_corrections() {

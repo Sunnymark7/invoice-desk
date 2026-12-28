@@ -54,12 +54,16 @@ function field(object, key) {
 export function compareResponse(status, body, input) {
   if (status < 200 || status >= 300 || body?.code !== 0) {
     const message = field(body, 'message');
-    if (status >= 500 || [401,403,429].includes(status) || /权限|无权|频繁|额度|API Key/i.test(message))
-      return {status:'service_error', stopBatch:true};
-    return {status:message.includes('查无此票') ? 'notfound' : message.includes('不一致') ? 'inconsistent' : 'service_error'};
+    if (status === 401 || /API Key/i.test(message)) return serviceError('credential');
+    if (status === 403 || /权限|无权/.test(message)) return serviceError('permission');
+    if (status === 429 || /频繁|额度|限流/.test(message)) return serviceError('limit');
+    if (status >= 500) return serviceError('provider');
+    if (message.includes('查无此票')) return {status:'notfound'};
+    if (message.includes('不一致')) return {status:'inconsistent'};
+    return serviceError('rejected');
   }
   const data = body.data, remote = data?.fppmxx;
-  if (!remote || typeof remote !== 'object' || Array.isArray(remote)) return {status:'uncertain', stopBatch:true};
+  if (!remote || typeof remote !== 'object' || Array.isArray(remote)) return uncertain('no_invoice');
   const invoiceStatus = field(data, 'fpztDm'), invoiceType = field(data, 'fppzDm');
   const values = { number:field(remote,'fphm'), code:field(remote,'fpdm'), date:field(remote,'kprq').slice(0,10).replace(/\D/g,''),
     gross:field(remote,'jshj'), net:field(remote,'hjje') };
@@ -76,16 +80,33 @@ export function compareResponse(status, body, input) {
     invoiceStatus:/^0[123]$/.test(invoiceStatus) ? invoiceStatus : '', invoiceType:/^0[1-6]$/.test(invoiceType) ? invoiceType : ''};
 }
 
-async function submit(env, input) {
+function serviceError(reason) { return {status:'service_error', reason, stopBatch:true}; }
+function uncertain(reason) { return {status:'uncertain', reason, stopBatch:true}; }
+
+// Construct the request before reserving a slot. Workers with older compatibility
+// dates reject redirect:'error'. Never follow a redirect carrying invoice data.
+function providerRequest(env, input) {
   const {number:fphm,code:fpdm,date:kprq,gross:jshj,net:bhsje,checkCode:jym} = input;
   try {
-    const response = await fetch(endpoint, {
-      method:'POST', redirect:'error', signal:AbortSignal.timeout(25000),
+    return new Request(endpoint, {
+      method:'POST', redirect:'manual', signal:AbortSignal.timeout(25000),
       headers:{'Content-Type':'application/json', Authorization:'apikey=' + env.LEMON_KEY + '; capabilityCode=invoice_check'},
       body:JSON.stringify({fpdm,fphm,kprq,jshj,bhsje,jym,bswjlx:[]})
     });
+  } catch { reject('查验服务初始化失败，请求未发送，未占用额度。',503); }
+}
+
+async function submit(request, input) {
+  let response;
+  try {
+    response = await fetch(request);
+    if (response.status >= 300 && response.status < 400) return serviceError('redirect');
     return compareResponse(response.status, await readJson(response.body, 2 * 1024 * 1024), input);
-  } catch { return {status:'uncertain', stopBatch:true}; }
+  } catch (error) {
+    if (request.signal.aborted || error?.name === 'TimeoutError') return uncertain('timeout');
+    if (response && !response.ok) return compareResponse(response.status, null, input);
+    return uncertain(response ? 'invalid_response' : 'network');
+  }
 }
 
 async function verify(request, env) {
@@ -95,14 +116,17 @@ async function verify(request, env) {
   const now = Date.now(), created = Math.floor(now / 1000);
   const day = new Date(now + 8 * 3600000).toISOString().slice(0,10);
   if (request.method === 'GET') {
+    // Exercise the same runtime options on preflight, without sending anything.
+    providerRequest(env, {});
     const [,, client] = await tags(env, '', {}, day, ip);
     const used = await env.DB.prepare('SELECT count(*) AS total, count(CASE WHEN client=? THEN 1 END) AS mine FROM checks WHERE day=?')
       .bind(client, day).first();
-    return Response.json({site:Math.max(0,limit.day-used.total), ip:Math.max(0,limit.ip-used.mine), day});
+    return Response.json({version:2,site:Math.max(0,limit.day-used.total), ip:Math.max(0,limit.ip-used.mine), day});
   }
   if (!/^application\/json(?:;|$)/i.test(request.headers.get('Content-Type') || '')) reject('请使用 JSON',415);
   const input = await readJson(request.body, 1024);
   const identity = validate(input);
+  const outbound = providerRequest(env, input);
   const [ticket, proof, client] = await tags(env, identity, input, day, ip);
   // Admission, both ceilings and the unique claim are a single SQLite statement.
   // A crash after admission leaves the claim intact, even across day boundaries.
@@ -112,7 +136,7 @@ async function verify(request, env) {
     .bind(ticket, proof, day, client, created, limit.day, limit.ip).first();
   let result, checkedAt = created;
   if (claimed) {
-    result = await submit(env, input);
+    result = await submit(outbound, input);
     await env.DB.prepare('UPDATE checks SET outcome=? WHERE ticket=?').bind(JSON.stringify(result), ticket).run();
   } else {
     const row = await env.DB.prepare('SELECT proof,created,outcome FROM checks WHERE ticket=?').bind(ticket).first();
@@ -122,7 +146,7 @@ async function verify(request, env) {
     }
     if (row.proof !== proof) reject('同票已有提交记录，字段不同，请核对原票或到官网查验',409);
     if (!row.outcome && created - row.created < 45) reject('同票正在查验，请稍后查看结果',409);
-    result = row.outcome ? JSON.parse(row.outcome) : {status:'uncertain', stopBatch:true};
+    result = row.outcome ? JSON.parse(row.outcome) : uncertain('interrupted');
     checkedAt = row.created;
   }
   const {matched = [], ...outcome} = result;

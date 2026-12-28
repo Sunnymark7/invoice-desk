@@ -2,12 +2,21 @@
   <img src="dist/assets/yuansi-brand.png" width="420" alt="Ysneuro 元思科技">
   <h1>票据台 · Ysneuro</h1>
   <p>把零散票据整理成一份可核对、可追溯的报销材料。</p>
-  <p><a href="https://sunnymark7.github.io/invoice-desk/">打开网页版</a> · <a href="https://github.com/Sunnymark7/invoice-desk/releases/tag/v0.4.14">下载 Windows 版</a> · <a href="docs/known-issues.md">已知问题</a></p>
+  <p><a href="https://sunnymark7.github.io/invoice-desk/">打开网页版</a> · <a href="https://github.com/Sunnymark7/invoice-desk/releases/tag/v0.4.15">下载 Windows 版</a> · <a href="docs/known-issues.md">已知问题</a></p>
 </div>
 
 票据在本机解析，支持 **PDF、OFD、JPG、PNG、WebP**。浏览器打开即可使用，也提供 Windows 桌面版。当前发布者标识为 **Ysneuro**。
 
 首次使用时可选 **6 步快速上手**，也可直接导入自己的票据。在首页右上角「操作引导」或工作区「功能说明」中选择专项练习或完整演练。练习只用虚拟票据，退出后返回原页面。
+
+## 差旅资料整理
+
+拖入 ZIP 后，在本机预览匹配结果。也可以导入单独的票据，选择「排序方式 → 按申请和行程整理」。确认后，申请、发票和相关附件会成组，其他排序保留组内顺序。保留原顺序可跳过整理。
+
+- 先按票号、订单号、金额和实际行程核对附件，再使用申请起止日匹配乘车、入住、通行等日期。跨申请的发票单列，金额只计一次。
+- 住客不符、日期不在申请期或无法消除的重叠会标记待核对。日期匹配按自然日，不能代替审批判断。
+- 同路径同名文件优先读取 PDF，其次 OFD、图片。Excel、XML、嵌套压缩包及带明细原件的常见合并件不重复导入，可在预览中展开未导入列表。原始压缩包不变。
+
 
 ## 项目管理
 
@@ -94,7 +103,7 @@
 
 ## Windows 下载与更新
 
-首次安装可在网页版右上角或 [Windows v0.4.14](https://github.com/Sunnymark7/invoice-desk/releases/tag/v0.4.14) 下载安装包。已安装支持自动更新的版本时，启动后会检查已签名的新版。
+首次安装可在网页版右上角或 [Windows v0.4.15](https://github.com/Sunnymark7/invoice-desk/releases/tag/v0.4.15) 下载安装包。已安装支持自动更新的版本时，启动后会检查已签名的新版。
 
 - 每次启动桌面版都会检查更新；没有更新时右上角只显示版本号，有更新则弹窗提示。正在核对票据时，提示会等核对窗口关闭后再出现。
 - 安装器使用 Ysneuro Logo，软件图标保持原样。首次安装优先选择可用的本机 D 盘：`D:\Ysneuro\InvoiceDesk`；没有可用 D 盘时使用当前用户的默认目录。升级保留原安装路径，也可手动选择。

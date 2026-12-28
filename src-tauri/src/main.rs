@@ -30,8 +30,8 @@ async fn read_import_file(path: String) -> Result<ImportFile, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let path = std::path::Path::new(&path);
         let extension = path.extension().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase();
-        if !matches!(extension.as_str(), "pdf" | "ofd" | "jpg" | "jpeg" | "png" | "webp") {
-            return Err("请选择 PDF、OFD 或图片文件".into());
+        if !matches!(extension.as_str(), "pdf" | "ofd" | "zip" | "jpg" | "jpeg" | "png" | "webp") {
+            return Err("请选择 PDF、OFD、ZIP 或图片文件".into());
         }
         let metadata = std::fs::metadata(path).map_err(|error| error.to_string())?;
         if !metadata.is_file() || metadata.len() > 256 * 1024 * 1024 {

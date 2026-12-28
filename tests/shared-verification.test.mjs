@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import worker,{compareResponse} from '../verification/worker.js';
-import {apiVerification} from '../dist/finance.js';
+import {apiVerification, planVerification, verificationLabel} from '../dist/finance.js';
 import {checkShared,cachedShared} from '../dist/shared-verification.js';
 
 const input = {confirm:true,code:'',number:'26000000000000000001',date:'2026-01-01',gross:'113.00',net:'100.00',checkCode:'123456'};
@@ -28,8 +28,9 @@ function setup(t) {
     method:body?'POST':'GET',body:JSON.stringify(body),
     headers:{Origin:from,'CF-Connecting-IP':ip,'Content-Type':'application/json'}
   }),env);
-  const upstream=t.mock.method(globalThis,'fetch',async (url,options)=>{
-    const {fphm}=JSON.parse(options.body);
+  const upstream=t.mock.method(globalThis,'fetch',async request=>{
+    assert.equal(request.redirect,'manual');
+    const {fphm}=await request.json();
     return Response.json(success({...invoice,fphm}));
   });
   return {send,upstream,db};
@@ -66,10 +67,10 @@ test('Shanghai day boundary, IP and site caps, cached receipts do not consume a 
   assert.equal((await send(ticket(301),'192.0.2.25')).status,429);
   assert.equal((await send(ticket(1))).status,200);
   assert.equal(upstream.mock.callCount(),300);
-  assert.deepEqual(await (await send()).json(),{site:0,ip:0,day:'2026-01-01'});
+  assert.deepEqual(await (await send()).json(),{version:2,site:0,ip:0,day:'2026-01-01'});
   now+=1000;
   assert.equal((await send(ticket(301))).status,200);
-  assert.deepEqual(await (await send()).json(),{site:299,ip:49,day:'2026-01-02'});
+  assert.deepEqual(await (await send()).json(),{version:2,site:299,ip:49,day:'2026-01-02'});
 });
 
 test('lost upstream reply is durable and cannot trigger a second submission',async t=>{
@@ -105,4 +106,67 @@ test('shared client sends only submitted fields and reuses local receipt for the
   assert.equal(await cachedShared(identity,{...input,date:'2026-01-02'}),null);
   assert(!JSON.stringify([...db]).includes(input.number));
   assert.equal(mock.mock.callCount(),1);
+});
+
+test('only confirmed unsent legacy claims are eligible again, without an automatic request',async t=>{
+  const db = new Map();
+  globalThis.localStorage={getItem:k=>db.get(k),setItem:(k,v)=>db.set(k,v)};
+  t.after(()=>{delete globalThis.localStorage;});
+  const identity='digital:'+input.number;
+  const checkedAt=Date.parse('2026-12-28T06:40:00Z')/1000;
+  const old={identity,shared:true,status:'uncertain',stopBatch:true,checkedAt};
+  const record={number:input.number,date:input.date,amount:113,apiReceipt:old};
+  const upstream=t.mock.method(globalThis,'fetch',async()=>Response.json(old));
+  await checkShared(identity,input);
+  assert.equal(await cachedShared(identity,input),null);
+  assert.equal(apiVerification(record),null);
+  assert.equal(planVerification([record]).jobs.length,1);
+  assert.equal(verificationLabel(record),'未发送 · 可查验');
+  for(const change of [{shared:false},{stopBatch:false},{status:'service_error'},{reason:'network'},
+    {checkedAt:Date.parse('2026-12-28T05:18:16Z')/1000},{checkedAt:Date.parse('2026-12-28T06:51:00Z')/1000}]){
+    assert.equal(planVerification([{...record,apiReceipt:{...old,...change}}]).jobs.length,0);
+  }
+  assert.equal(upstream.mock.callCount(),1);
+});
+
+test('service and transport failures have distinct reasons and preserve the original claim',async t=>{
+  const {send,upstream}=setup(t);
+  let n=0;
+  for(const [reason,reply] of [
+    ['redirect',()=>Response.redirect('https://example.invalid/redirect')],
+    ['credential',()=>new Response('unauthorized',{status:401})],
+    ['permission',()=>Response.json({},{status:403})],
+    ['limit',()=>Response.json({},{status:429})],
+    ['provider',()=>new Response('bad gateway',{status:502})],
+    ['timeout',()=>{throw new DOMException('timeout','TimeoutError');}],
+    ['network',()=>{throw new TypeError('network');}],
+    ['invalid_response',()=>new Response('<html>')],
+    ['no_invoice',()=>Response.json({code:0,data:{}})]
+  ]){
+    upstream.mock.mockImplementation(async()=>reply());
+    const item=ticket(++n);
+    const first=await (await send(item)).json();
+    assert.equal(first.reason,reason);
+    assert(first.stopBatch);
+    const repeat=await (await send(item)).json();
+    assert(repeat.cached);
+    assert.equal(repeat.reason,reason);
+    assert.equal(upstream.mock.callCount(),n);
+  }
+});
+
+test('a timeout remains visible across reopen and is never queued again',async t=>{
+  const db=new Map();
+  globalThis.localStorage={getItem:k=>db.get(k),setItem:(k,v)=>db.set(k,v)};
+  t.after(()=>{delete globalThis.localStorage;});
+  const identity='digital:'+input.number;
+  const upstream=t.mock.method(globalThis,'fetch',async()=>Response.json({
+    status:'uncertain',reason:'timeout',shared:true,identity,checkedAt:1800000000,stopBatch:true
+  }));
+  await checkShared(identity,input);
+  const record={number:input.number,date:input.date,amount:113,apiReceipt:await cachedShared(identity,input)};
+  assert.equal(verificationLabel(record),'查验超时');
+  assert.match(record.apiReceipt.message,/税务官网/);
+  assert.equal(planVerification([record]).jobs.length,0);
+  assert.equal(upstream.mock.callCount(),1);
 });

@@ -68,10 +68,29 @@ export function migrateVerification(record) {
   if(record.verification?.key===financeKey(record))record.verification={...record.verification,key:verificationKey(record)};
 }
 
+// Only v0.4.14 shared claims in the confirmed pre-send failure window were
+// released server-side. Keep genuine timeouts and personal receipts final.
+export function wasUnsentShared(receipt) {
+  return receipt?.shared === true && receipt.status === 'uncertain' &&
+    !receipt.reason && receipt.stopBatch === true &&
+    Number.isInteger(receipt.checkedAt) &&
+    receipt.checkedAt >= Date.parse('2026-12-28T05:18:17Z') / 1000 &&
+    receipt.checkedAt < Date.parse('2026-12-28T06:51:00Z') / 1000;
+}
+
+const failureLabels = {
+  credential:'密钥无效', permission:'查验权限不足', limit:'服务限流或额度不足',
+  provider:'查验服务异常', rejected:'查验请求被拒绝', redirect:'查验地址异常',
+  timeout:'查验超时', network:'查验连接中断', invalid_response:'回执格式异常',
+  no_invoice:'缺少票面数据', interrupted:'未收到查验回执'
+};
+
 export function verificationLabel(record) {
   if(isFinanceAttachment(record))return '辅助凭证 · 无需查验';
   const result = verificationResult(record);
-  if (!result) return '未查验';
+  if (!result) return wasUnsentShared(record.apiReceipt) && record.apiReceipt.identity===apiIdentity(record) ? '未发送 · 可查验' : '未查验';
+  if (result.source==='lemon' && ['service_error','uncertain'].includes(result.result) &&
+      Object.hasOwn(failureLabels,result.receipt.reason)) return failureLabels[result.receipt.reason];
   if(result.source==='lemon')return ({consistent:'查验信息一致',inconsistent:'查验异常 · 请复核',notfound:'查无此票 · 请复核',uncertain:'结果未确认',service_error:'查验未完成',retrieved:'已取回 · 待比对'})[result.result]||'结果未确认';
   return ({ consistent:'人工记录：官方信息一致', inconsistent:'人工记录：官方信息不一致', notfound:'人工记录：官方查无此票' })[result.result] || '未查验';
 }
@@ -117,7 +136,7 @@ const receiptTypes = {'01':'special','02':'ordinary','03':'other','04':'other','
 const receiptLabels = {'03':'机动车销售统一发票','04':'二手车销售统一发票'};
 
 export function apiVerification(r){
-  const a=r?.apiReceipt;if(!a||a.identity!==apiIdentity(r)||isFinanceAttachment(r))return null;
+  const a=r?.apiReceipt;if(!a||a.identity!==apiIdentity(r)||isFinanceAttachment(r)||wasUnsentShared(a))return null;
   let result=a.status;
   const type=receiptTypes[a.invoiceType];
   const typeLabel=receiptLabels[a.invoiceType] || invoiceTypeLabels[type];

@@ -1,10 +1,12 @@
-import { cachedShared, checkShared, sharedQuota } from './shared-verification.js?v=0414';
+import { travelEvidence, travelInvoiceFields, matchTravel } from './travel.js?v=0415';
+import { readArchive } from './import-zip.js?v=0415';
+import { cachedShared, checkShared, sharedQuota } from './shared-verification.js?v=0415';
 import * as pdfjsLib from './vendor/pdf.min.mjs';
 import { getDocument as getOfdDocument } from './vendor/ofdjs.js';
 import { loadDraft, saveDraft, deleteDraft, getProjects, changeProject } from './draft-store.js?v=0414';
 import { exportPrefix, projectStats } from './project-data.js?v=0414';
 import { mountProjects } from './projects.js?v=0414';
-import { extractFinance, financeKey, invoiceTypeLabels, financeAssessment, financeNeedsReview, financialTotals, verificationLabel, verificationKey, verificationResult, migrateVerification, financeOriginalFile, isFinanceAttachment, apiIdentity, apiVerification, planVerification } from './finance.js?v=0414';
+import { extractFinance, financeKey, invoiceTypeLabels, financeAssessment, financeNeedsReview, financialTotals, verificationLabel, verificationKey, verificationResult, migrateVerification, financeOriginalFile, isFinanceAttachment, apiIdentity, apiVerification, planVerification, wasUnsentShared } from './finance.js?v=0415';
 import { createScanReader } from './ocr-client.js?v=20261213-v0410';
 import { clipboardFiles, isTextPasteTarget } from './import-clipboard.js?v=20261125-finance-page';
 import { auditInvoices } from './audit-plugin.js?v=20261213-v0410';
@@ -559,6 +561,7 @@ el('sortModeSelect').addEventListener('change', event => {
   else if (event.target.value === 'amount') sortByPrice();
   else if (event.target.value === 'amount-desc') sortByPrice(false, true);
   else if (event.target.value === 'type') sortInvoiceGroups('type');
+  else if (event.target.value === 'travel') { setOrderMode(orderMode); openTravelPlan(); }
   else if (event.target.value === 'paired') { autoArrangeFiles(); setOrderMode(orderMode); }
   else restoreImportOrder();
   closeSortPanel();
@@ -655,7 +658,7 @@ el('editPageSelect').addEventListener('change', () => {
 });
 
 async function addFiles(fileList, sampleTexts = null) {
-  if(el('feedbackDialog').open || el('projectsDialog').open)return;
+  if(el('feedbackDialog').open || el('projectsDialog').open || el('travelDialog').open)return;
   if(tourDemo&&!sampleTexts)return toast('引导中仅使用虚拟发票');
   if(!tourDemo&&el('tourWorkspace').open)return toast('请先退出操作引导');
   if (isLocked()) return toast('正在处理当前批次，请稍候再添加');
@@ -663,8 +666,29 @@ async function addFiles(fileList, sampleTexts = null) {
   if (el('financeVerificationDialog').open) return toast('请先关闭查验结果登记窗口');
   if (previewDirty) return toast('请先保存或重置核对修改，再添加票据');
   if (financeDirty) { el('financeMessage').textContent = '请先保存或重置财务修改，再添加票据'; return; }
-  const incoming = [...fileList].filter(isSupportedFile);
-  if (!incoming.length) return toast('请选择 PDF、OFD 或图片文件');
+  const incoming = [], archives=[];
+  if ([...fileList].some(f=>/\.zip$/i.test(f.name))) {
+    state.busy=true;
+    setProgress(true,0,'正在本机读取压缩包…');
+    try {
+      for(const f of fileList){
+        if(!/\.zip$/i.test(f.name)){if(isSupportedFile(f))incoming.push(f);continue;}
+        const archive=await readArchive(f);
+        archives.push(archive);
+        const hasDetails=archive.files.filter(other=>other.archivePath.includes('/') && /\.pdf$/i.test(other.name)).length>=2;
+        for(const item of archive.files){
+          if (/^(?:发票扫描件|报销资料汇总|合并发票)[-（_(].*\.pdf$/i.test(item.name) &&
+              hasDetails) {
+            archive.skips.push(item.name);
+          } else incoming.push(item);
+        }
+      }
+    } catch(error) {
+      fileInput.value='';
+      return toast(error?.message||'压缩包读取失败，请解压后导入');
+    } finally {state.busy=false;setProgress(false,100,'解压结束');}
+  } else incoming.push(...[...fileList].filter(isSupportedFile));
+  if (!incoming.length) {fileInput.value='';return toast('请选择含 PDF、OFD 或图片的 ZIP，或直接添加票据');}
   if (el('buyerCheckDialog').open) el('buyerCheckDialog').close();
   if (el('detailsDialog').open) el('detailsDialog').close();
   state.busy = true;
@@ -767,6 +791,11 @@ async function addFiles(fileList, sampleTexts = null) {
   }
   const review = state.records.filter(record => record.status === 'review').length;
   const duplicates = state.duplicatePages;
+  if(archives.length){
+    const ids=new Set(items.map(item=>item.id));
+    openTravelPlan(archives.flatMap(a=>a.skips),ids);
+    return;
+  }
   const note = `${duplicates ? `，排除 ${duplicates} 张重复发票` : ''}`;
   toast(`本批次共 ${state.files.length} 个文件${review ? `，${review} 条待核对` : ''}${note}；${previousOrderMode === 'import' ? '保留导入顺序' : '已沿用当前排序'}`);
 }
@@ -1078,7 +1107,8 @@ async function processPdfBytes(item, bytes, fileIndex, fileCount, providedTexts 
       const content = providedTexts ? null : prepared?.content || await withTimeout(page.getTextContent(), 15000, `读取第 ${pageNo} 页文字超时`);
       const text = providedTexts?.[pageNo - 1] ?? (content ? textInReadingOrder(content.items, page.getViewport({ scale: 1 })) : '');
       pageTexts[pageNo - 1] = text;
-      if (!providedTexts && needsOcrRecognition(text)) {
+      const continuation=pageNo>1 && /^(?:税费\s*\/Taxes|Important information)/i.test(text.trim());
+      if (!providedTexts && !continuation && needsOcrRecognition(text)) {
         const ocrText = await ocrPage(page, null, `${item.file.name} · 第 ${pageNo}/${pdf.numPages} 页`, lane).catch(error => {
           pageIssues[pageNo - 1] = /超时/.test(error.message) ? '识别超时，已继续处理后续页面' : '文字识别失败，已保留原始票面';
           return '';
@@ -1378,6 +1408,7 @@ function normalizeOcrText(value) {
 function hasRecognizableSignal(text) {
   const compact = String(text || '').replace(/\s+/g, '');
   if (!compact) return false;
+  if (travelEvidence(text)) return true;
   return /电子发票|E-?INVOICE|发票号码|登机凭证|BOARDING|行程校验单|机票总金额|航空|机票|旅客运输电子客票|铁路电子客票|电子客票号|滴滴出行|旅客运输|住宿|酒店|宾馆|收款收据|服务费用/.test(compact)
     || /(?:¥|￥|CNY)\s*\d+(?:\.\d{1,2})?/.test(text);
 }
@@ -1387,6 +1418,8 @@ function normalizeInvoiceText(text) {
 }
 
 function needsOcrRecognition(text) {
+  if (travelEvidence(text)) return false;
+  if (/航空运输电子客票行程单/.test(text.replace(/\s/g,'')) && travelInvoiceFields(text,{}).amount && extractNumber(normalizeInvoiceText(text),false)) return false;
   if (!hasRecognizableSignal(text)) return true;
   const normalized = normalizeInvoiceText(text);
   const compact = normalized.replace(/\s/g, '');
@@ -1456,6 +1489,14 @@ function parsePages(pageTexts, source, fileId, pageMetas = [], pageIssues = [], 
     const fallback = normalizeInvoiceText(fallbackTexts[pageIndex]);
     const normalized = [primary, fallback].filter(Boolean).join('\n');
     const compact = normalized.replace(/\s+/g, '');
+    const evidence=travelEvidence(normalized);
+    const continuation=pageIndex>0 && records.at(-1)?.travelKind==='air' && /^(?:税费\s*\/Taxes|Important information)/i.test(normalized.trim());
+    if(evidence || continuation){
+      const label=continuation?'机票行程附件 · 续页':evidence.label;
+      records.push(makeRecord({source,fileId,page:pageIndex+1,date:evidence?.days[0] || '',category:'附件',seller:label,
+        amount:null,included:false,status:'attachment',travelKind:evidence?.kind||'air',attachmentContinuation:continuation}));
+      return;
+    }
     const invoiceLike = /电子发票|E-?INVOICE|发票(?:号码|编号|号)|增值税.*发票/i.test(compact);
     const flightLike = pageMetas[pageIndex]?.type === 'flight-itinerary' || /行程校验单|机票总金额/.test(compact);
     const boardingLike = pageMetas[pageIndex]?.type === 'flight-boarding' || /登机凭证|BOARDING/i.test(compact);
@@ -1480,14 +1521,16 @@ function parsePages(pageTexts, source, fileId, pageMetas = [], pageIssues = [], 
     const primaryText = followsTripSheet ? (primaryStart >= 0 ? primary.slice(primaryStart) : '') : primary;
     const primaryAmount = extractAmount(primaryText, flightLike);
     const fallbackAmount = extractAmount(fallback, flightLike);
-    const amount = primaryAmount ?? fallbackAmount;
+    let amount = primaryAmount ?? fallbackAmount;
     const number = extractNumber(primaryText, flightLike) || extractNumber(fallback, flightLike);
     const date = extractDate(primaryText) || extractDate(fallback);
-    const category = detectCategory(recordText, flightLike, boardingLike);
+    let category = detectCategory(recordText, flightLike, boardingLike);
     const nativeSeller = extractSeller(primaryText, category, flightLike, boardingLike);
-    const seller = nativeSeller && !nativeSeller.includes('待核对') ? nativeSeller : extractSeller(fallback || recordText, category, flightLike, boardingLike);
+    let seller = nativeSeller && !nativeSeller.includes('待核对') ? nativeSeller : extractSeller(fallback || recordText, category, flightLike, boardingLike);
     const nativeBuyer = extractBuyer(primaryText), fallbackBuyer = extractBuyer(fallback);
-    const buyer = nativeBuyer.name || fallbackBuyer.name;
+    let buyer = nativeBuyer.name || fallbackBuyer.name;
+    const extra=travelInvoiceFields(primaryText||recordText,{seller,buyer});
+    amount=extra.amount??amount;buyer=extra.buyer||buyer;seller=extra.seller||seller;category=extra.category||category;
     // Only fill a tax ID from OCR when its buyer agrees with the native buyer.
     const buyerTaxId = nativeBuyer.taxId || (!nativeBuyer.name || normalizeBuyer(nativeBuyer.name) === normalizeBuyer(fallbackBuyer.name) ? fallbackBuyer.taxId : '');
     const requiresNumber = invoiceLike && !flightLike;
@@ -2052,7 +2095,7 @@ function renderInvoiceTable() {
       const first = units[0];
       const position = recordPositions.get(record.id);
       const group = bindings.get(record.id);
-      const tag = group ? `<button type="button" class="binding-tag" data-select-group="${record.id}" title="选择整组，共 ${group.size} 条" ${isLocked()?'disabled':''}>组 ${group.number} · ${group.index}/${group.size}</button>` : '';
+      const tag = group ? `<button type="button" class="binding-tag" data-select-group="${record.id}" title="${escapeHtml(record.travelLabel || '选择整组')}，共 ${group.size} 条" ${isLocked()?'disabled':''}>${escapeHtml(record.travelLabel || ("组 "+group.number))} · ${group.index}/${group.size}</button>` : '';
       const attachment = isFinanceAttachment(record);
       const trip = record.mileage;
       const displayLabel = trip ? mileageDescription(record) : record.seller || '销售方待核对';
@@ -2064,7 +2107,7 @@ function renderInvoiceTable() {
       return `<div class="invoice-entry" role="listitem"><div class="invoice-sequence"><button class="position-marker" type="button" data-move-record="${record.id}" title="按整批编号移动" aria-label="移动第${position}条票据" ${disabled || (state.records.length < 2 ? 'disabled' : '')}>${position}</button><span class="recognition-dot ${record.status === 'review' ? 'is-red' : 'is-green'}" role="img" aria-label="${status}" title="${status}"></span><button type="button" class="item-select" data-select-record="${record.id}" aria-label="选择第${position}条票据" aria-pressed="${selectedRecords.has(record.id)}" ${disabled}><img src="./vendor/icons/check2.svg" alt=""></button></div><article class="invoice-item ${group?'is-bound ':''}${selectedRecords.has(record.id) ? 'is-selected' : ''}" data-record-id="${record.id}" data-unit-id="${first?.id || ''}">
         
         <div class="invoice-item-pages">${thumbs || '<span class="no-page">暂无票面，请重试读取</span>'}</div>
-        <div class="invoice-item-info">${tag}<strong class="invoice-filename" title="${escapeHtml(record.source)}">${escapeHtml(record.source)}</strong><div class="invoice-facts"><span>${escapeHtml(trip ? trip.kind === 'planned' ? '路线规划' : '已完成行程' : record.date || '日期待核对')}</span></div><span class="${trip ? 'trip-card-mileage' : 'invoice-company'}" title="${escapeHtml(displayLabel)}">${escapeHtml(displayLabel)}</span>${record.reviewReason ? `<p class="invoice-issue">${escapeHtml(record.reviewReason)}</p>` : ''}</div>
+        <div class="invoice-item-info">${tag || (record.travelLabel&&!record.binding?'<span class="travel-warning">'+escapeHtml(record.travelLabel)+'</span>':'')}<strong class="invoice-filename" title="${escapeHtml(record.source)}">${escapeHtml(record.source)}</strong><div class="invoice-facts"><span>${escapeHtml(trip ? trip.kind === 'planned' ? '路线规划' : '已完成行程' : record.date || '日期待核对')}</span></div><span class="${trip ? 'trip-card-mileage' : 'invoice-company'}" title="${escapeHtml(displayLabel)}">${escapeHtml(displayLabel)}</span>${record.reviewReason ? `<p class="invoice-issue">${escapeHtml(record.reviewReason)}</p>` : ''}</div>
         <footer class="invoice-item-footer"><div class="invoice-item-amount">${(record.included || record.provisional) && Number.isFinite(record.amount) ? `¥ ${money.format(record.amount)}` : !trip && !attachment && !Number.isFinite(record.amount) ? '<span class="amount-missing">金额待补</span>' : '<span>不计入金额</span>'}</div><span class="invoice-status is-${statusClass}" title="${status}">${statusLabel}</span><span class="invoice-category">${escapeHtml(record.category)}</span><div class="invoice-item-controls"><button class="row-action card-select" type="button" data-select-record="${record.id}" aria-pressed="${selectedRecords.has(record.id)}" aria-label="选择${escapeHtml(record.source)}" ${disabled}><svg class="card-action-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path class="selection-tick" d="m8 12 3 3 5-6"/></svg><span data-select-label>${selectedRecords.has(record.id) ? '已选' : '选择'}</span></button><button type="button" class="row-action invoice-move" data-move-record="${record.id}" aria-label="移动${escapeHtml(record.source)}" title="输入目标编号移动本张" ${disabled || (state.records.length < 2 ? 'disabled' : '')}><svg class="card-action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 19V4m-4 4 4-4 4 4m6-3v15m-4-4 4 4 4-4"/></svg>移动</button><button class="row-action invoice-replace" type="button" data-replace-record="${record.id}" aria-label="替换${escapeHtml(record.source)}整张发票" title="替换整张发票，保留当前位置，可撤销" ${disabled}><svg class="card-action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h15m-4-4 4 4-4 4M20 17H5m4-4-4 4 4 4"/></svg><span>替换</span></button>${!units.some(unit => unit.page > 0 && usableFiles.has(unit.fileId)) ? `<button class="row-action" data-retry="${record.fileId}" ${disabled}>重试读取</button><button class="row-action" data-remove-failed="${record.fileId}" ${disabled}>移除</button>` : ''}</div></footer>
       </article></div>`;
     });
@@ -2310,7 +2353,7 @@ function renderDeleteNotice() {
 
 function matchesInvoiceSearch(record, query) {
   if (!query) return true;
-  if ([record.date, record.number, record.seller, record.buyer, record.buyerTaxId, record.source, record.category, reviewTypeLabel(record)].some(value => String(value ?? '').toLocaleLowerCase().includes(query))) return true;
+  if ([record.date, record.number, record.seller, record.buyer, record.buyerTaxId, record.source, record.travelLabel, record.category, reviewTypeLabel(record)].some(value => String(value ?? '').toLocaleLowerCase().includes(query))) return true;
   if (!Number.isFinite(record.amount)) return false;
   const priceQuery = query.replace(/[¥￥元,，\s]/g, '');
   if (!/^-?\d+(?:\.\d*)?$/.test(priceQuery)) return false;
@@ -2452,7 +2495,7 @@ function bindSelection() {
   const number=state.records.reduce((max,r)=>Math.max(max,r.binding?.number||0),0)+1;
   const first=state.records.indexOf(members[0]);
   placeRecords(ids,first+1);
-  members.forEach((r,order)=>{ r.binding={id,number,order}; });
+  members.forEach((r,order)=>{ delete r.travelLabel; r.binding={id,number,order}; });
   selectedRecords.clear();selectionAnchor='';
   setOrderMode('manual');render();
   highlightPlacement(ids);
@@ -2462,7 +2505,7 @@ function bindSelection() {
 function unbindSelection() {
   if (isLocked()) return;
   const ids=wholeGroups(selectedRecords);
-  for (const r of state.records) if (ids.has(r.id)) delete r.binding;
+  for (const r of state.records) if (ids.has(r.id)) { delete r.binding; delete r.travelLabel; }
   selectedRecords.clear(); selectionAnchor='';
   render(); toast('已解散组，原顺序不变');
 }
@@ -2953,6 +2996,102 @@ async function renderUnitThumbnail(unit, canvas) {
   canvas.height = cached.height;
   canvas.getContext('2d').drawImage(cached, 0, 0);
   canvas.dataset.painted = '1';
+}
+
+let travelPlan=null;
+el('travelClose').addEventListener('click',()=>el('travelDialog').close());
+el('travelCancel').addEventListener('click',()=>el('travelDialog').close());
+el('travelDialog').addEventListener('close',()=>{travelPlan=null;});
+el('travelApply').addEventListener('click',applyTravelPlan);
+
+function openTravelPlan(skips=[],ids=null){
+  if(isLocked() || previewDirty || financeDirty)return;
+  const rows=state.records.filter(r=>(!ids || ids.has(r.fileId)) && !isMileageRecord(r));
+  const plan=matchTravel(rows,state.units);
+  const {groups,loose,unmatched,redPairs,conflicts}=plan;
+  const excluded=[...redPairs,...conflicts];
+  const entries=[...groups.flatMap(g=>g.entries),...loose];
+  if(!ids && !entries.length && !groups.length && !unmatched.length)return toast('没有可整理的未成组票据');
+  if(!groups.length && !entries.some(e=>e.rows.length>1) && !skips.length && !unmatched.length)return toast('没有匹配到申请和相关附件');
+  const matched=entries.filter(e=>e.rows.length>1);
+  const date=d=>d?.slice(5)||'日期待核对';
+  const labels=new Map(groups.map(({request,info},i)=>[request,(i+1)+' · '+(info.city||'申请')+' '+date(info.start)+' 至 '+date(info.end)]));
+  const lines=es=>es.map(e=>{
+    const first=e.rows[0], others=e.rows.slice(1);
+    const references=e.requests.map(r=>groups.findIndex(g=>g.request===r)+1).join('、');
+    const extra=excluded.filter(pair=>pair.primary===first).map(p=>p.secondary.amount<0?'原抬头红票':'同航班代订票');
+    const flags=[...e.warnings,...extra].join(' · ');
+    const names=e.rows.map(r=>r.source+' 第'+r.page+'页').join(' / ');
+    return '<li title="'+escapeHtml(names)+'"><span>'+escapeHtml(e.days.map(date).join('、')||'待核对')+'</span><span>'+
+      escapeHtml(first.seller || first.source)+(others.length?' ＋ '+others.length+' 份关联资料':'')+
+      (e.requests.length>1?'<small>关联申请 '+references+'</small>':'')+
+      (flags?'<em>'+escapeHtml(flags)+'</em>':'')+'</span><b>¥'+money.format(first.amount)+'</b></li>';
+  }).join('');
+  const section=(title,es,open=false)=>'<details'+(open?' open':'')+'><summary>'+escapeHtml(title)+'<b>'+es.length+' 笔</b></summary><ul>'+lines(es)+'</ul></details>';
+  const files=(title,names)=>names.length?'<details><summary>'+title+'<b>'+names.length+' 份</b></summary><ul>'+names.map(n=>'<li>'+escapeHtml(n)+'</li>').join('')+'</ul></details>':'';
+  el('travelSummary').textContent=(ids?'本次导入 · ':'未成组 · ')+groups.length+' 份申请 · '+entries.length+' 笔费用 · 预计计入 ¥'+money.format(entries.reduce((n,e)=>n+Math.round(e.rows[0].amount*100),0)/100);
+  const outside=rows.filter(r=>r.binding || (!r.included && r.status!=='attachment'));
+  el('travelList').innerHTML=(excluded.length?'<p>确认后保留原件，另列 '+redPairs.length+' 张旧抬头红票和 '+conflicts.length+' 张疑似重复的代订票，不计入金额。请核对后确认。</p>':'')+
+    groups.map(g=>{
+      const shared=loose.filter(e=>e.requests.includes(g.request)).length;
+      const label=labels.get(g.request)+(g.info.approved?'':' · 未确认通过')+(shared?' · 另关联 '+shared+' 笔':'');
+      return section(label,g.entries);
+    }).join('')+
+    (loose.length?section(groups.length?'跨申请或待核对 · 每张票只计一次':'发票与相关附件',loose,true):'')+
+    files('未能配对的附件',unmatched.map(r=>r.source))+
+    files('已成组或未计入，保持原样',outside.map(r=>r.source))+
+    files('未导入的表格、汇总件及其他格式',skips);
+  el('travelApply').disabled=!matched.length&&!groups.some(g=>g.entries.length);
+  travelPlan={...plan,labels};
+  el('travelDialog').showModal();
+  el('travelList').scrollTop=0;
+}
+
+function applyTravelPlan(){
+  if(!travelPlan||isLocked())return;
+  const {groups,loose,conflicts,redPairs,labels}=travelPlan;
+  let number=Math.max(0,...state.records.map(r=>r.binding?.number||0));
+  const order=[];
+  function bind(rows,label){
+    order.push(...rows);
+    if(rows.length<2)return;
+    const id=crypto.randomUUID();
+    number++;
+    rows.forEach((r,order)=>{r.binding={id,number,order};r.travelLabel=label;});
+  }
+  for(const {secondary} of [...conflicts,...redPairs]){
+    secondary.included=false;
+    secondary.status='review';
+    secondary.reviewReason=secondary.amount<0?'关联旧抬头红票，已保留换开票，请复核。':'同航班同日同额，已计航空电子客票，请核对代订票。';
+  }
+  for(const g of groups){
+    bind([g.request,...g.entries.flatMap(e=>e.rows)],labels.get(g.request));
+  }
+  for(const e of loose){
+    const refs=e.requests.map(r=>groups.findIndex(g=>g.request===r)+1);
+    bind(e.rows,(refs.length?'关联 '+refs.join('、')+' · ':'')+e.warnings.join(' · '));
+  }
+  for(const e of [...groups.flatMap(g=>g.entries),...loose]){
+    const r=e.rows[0];
+    if(e.warnings.length){
+      if(e.warnings.some(w=>/不一致|不在申请期|申请重叠/.test(w))){
+        r.reviewReason=[r.reviewReason,...e.warnings].filter(Boolean).join(' · ');
+        r.status='review';r.confirmed=false;
+      }
+      r.travelLabel=[r.travelLabel||'',...e.warnings.filter(w=>!r.travelLabel?.includes(w))].filter(Boolean).join(' · ');
+    }
+  }
+  const rank=new Map(order.map((r,i)=>[r.id,i]));
+  const first=state.units.findIndex(u=>rank.has(u.recordId));
+  const moved=state.units.filter(u=>rank.has(u.recordId)).sort((a,b)=>rank.get(a.recordId)-rank.get(b.recordId));
+  const rest=state.units.filter(u=>!rank.has(u.recordId));
+  rest.splice(first,0,...moved);
+  state.units=rest;
+  selectedRecords.clear();selectionAnchor='';
+  setOrderMode('manual');syncRecordsToUnits();
+  el('travelDialog').close();
+  render();
+  toast('已按申请日期整理，跨申请票据单独保留');
 }
 
 function autoArrangeFiles(silent = false) {
@@ -3928,8 +4067,17 @@ function loadFinanceForm({preservePreview=false}={}) {
     el('financeVerificationBadge').dataset.result='working';
   }
   el('financeApiHint').textContent=result?'':hasOtherResult?'请查看本批同票的原有记录。':!sharedEnabled()?'':financeCacheState==='loading'?'正在读取本机查验记录…':financeCacheState==='error'?'本机记录读取失败，请从批量查验入口重新读取。':plan?.invalid.get(record)||'';
+  if (plan?.jobs.length && wasUnsentShared(record.apiReceipt) && record.apiReceipt.identity===apiIdentity(record) && financeCacheState==='ready')
+    el('financeApiHint').textContent='上次请求未发出，已返还共享额度。确认后才会提交。';
   el('financeApiResult').hidden=!api;
-  el('financeApiResultMessage').textContent=resolvedManually?'已保留原查验回执，不重复提交。':api?.result==='inconsistent'?'请对照原票，暂不确认抵扣。':api?.result==='retrieved'?'回执字段不完整，请在官网核对。':api?.result==='notfound'?'请复核票面字段，查无此票不代表假票。':api&&api.result!=='consistent'?'请在官网核对，本票不会重复提交。':api?.receipt.shared?'票号、日期与价税合计一致，抬头请对照原票。':'';
+  let explanation = '';
+  if (resolvedManually) explanation='已登记官网结果，保留原查验回执。';
+  else if (api?.result==='inconsistent') explanation='请对照原票，暂不确认抵扣。';
+  else if (api?.result==='retrieved') explanation='回执字段不完整，请在官网核对。';
+  else if (api?.result==='notfound') explanation='请复核票面字段，查无此票不代表假票。';
+  else if (api && api.result!=='consistent') explanation=api.receipt.message || '请到税务官网核对，本票不会重复提交。';
+  else if (api?.receipt.shared) explanation='票号、日期与价税合计一致，抬头请对照原票。';
+  el('financeApiResultMessage').textContent=explanation;
   const differences=api?.differences||[];
   el('financeApiDifferences').hidden=!differences.length;
   el('financeApiDifferences').innerHTML=differences.map(({label,local,remote})=>`<li><strong>${escapeHtml(label)}</strong> <span>本机：${escapeHtml(local??'未识别')}</span> <span>返回：${escapeHtml(remote)}</span></li>`).join('');
@@ -4139,7 +4287,7 @@ async function runApiVerification(batch=false){
   el('financeToolsDialog').close();
   el('financeProgress').hidden=true;
   el('financeImportActivity').hidden=true;
-  const outcomes={consistent:0,issue:0,unknown:0};
+  const outcomes={consistent:0,issue:0,unknown:0,failed:0};
   verificationActivity={running:true,total:jobs.length,done:0,skipped,outcomes,current:'',stage:'',latest:'',latestId:'',stopped:false};
   render();
   let completed=0,stopped=false,lastError='',stopReason='';
@@ -4152,7 +4300,7 @@ async function runApiVerification(batch=false){
       if(state.activeView==='finance')refreshFinanceVerificationUi(true);
       const receipt=shared?await checkShared(identity,request):await desktop.verifyInvoice(request);
       if(receipt?.identity!==identity)throw Error('返回票号身份不符');
-      let outcome='unknown', hasIssue=false;
+      let outcome=['service_error','uncertain'].includes(receipt.status)?'failed':'unknown', hasIssue=false;
       for(const r of state.records)if(!isFinanceAttachment(r)&&apiIdentity(r)===identity){
         r.apiReceipt=receipt;
         const result=apiVerification(r)?.result;
@@ -4180,9 +4328,9 @@ async function runApiVerification(batch=false){
     Object.assign(verificationActivity,{running:false,stopped,current:'',stage:''});
     renderVerificationActivity();
     verificationNoticeTimer=setTimeout(dismissVerificationNotice,batchNoticeDuration);
-    const summary='已返回 '+completed+' 张：一致 '+outcomes.consistent+'，需复核 '+outcomes.issue+'，未确认 '+outcomes.unknown+'。';
+    const summary='已返回 '+completed+' 张：一致 '+outcomes.consistent+'，需复核 '+outcomes.issue+'，待比对 '+outcomes.unknown+'，未完成 '+outcomes.failed+'。';
     const skipText=skipped?'跳过 '+skipped+' 条（'+Object.entries(financeSkipLabels).filter(([key])=>counts[key]).map(([key,label])=>label+' '+counts[key]).join('、')+'）。':'';
-    const stopText=stopped?'查验已停止，'+(jobs.length-completed)+' 张未取得结果。':'';
+    const stopText=stopped && completed<jobs.length?'查验已停止，'+(jobs.length-completed)+' 张未取得结果。':'';
     if(batch)financeBatchLast=summary+skipText+stopText+(lastError||stopReason||'');
     verificationActivity.reason = lastError || stopReason;
     renderVerificationActivity();
@@ -5037,8 +5185,8 @@ function renderImportActivity() {
 function renderVerificationActivity() {
   const a=verificationActivity;
   const title=a?.running?'正在查验发票':a?.stopped?'查验已停止':'查验结束';
-  const summary=a ? ['一致 '+a.outcomes.consistent+' 张','需复核 '+a.outcomes.issue+' 张','未确认 '+a.outcomes.unknown+' 张',a.skipped?'跳过 '+a.skipped+' 条':'',a.stopped&&a.done<a.total?'未返回 '+(a.total-a.done)+' 张':''].filter(Boolean).join(' · ') : '';
-  const issues = a && !a.running && (a.outcomes.issue + a.outcomes.unknown > 0);
+  const summary=a ? ['一致 '+a.outcomes.consistent+' 张','需复核 '+a.outcomes.issue+' 张',a.outcomes.unknown?'待比对 '+a.outcomes.unknown+' 张':'',a.outcomes.failed?'未完成 '+a.outcomes.failed+' 张':'',a.skipped?'跳过 '+a.skipped+' 条':'',a.stopped&&a.done<a.total?'未返回 '+(a.total-a.done)+' 张':''].filter(Boolean).join(' · ') : '';
+  const issues = a && !a.running && (a.outcomes.issue + a.outcomes.unknown + (a.outcomes.failed || 0) > 0);
   el('verificationIssues').hidden=!issues;
   renderActivity('verification',a,title,a?.reason ? a.reason+' · '+summary : summary, Boolean(a?.latestId)&&!issues);
 }
