@@ -1,12 +1,12 @@
-import { travelEvidence, travelInvoiceFields, matchTravel } from './travel.js?v=0415';
-import { readArchive } from './import-zip.js?v=0415';
-import { cachedShared, checkShared, sharedQuota } from './shared-verification.js?v=0415';
+import { travelEvidence, travelInvoiceFields, matchTravel } from './travel.js?v=0416';
+import { readArchive } from './import-zip.js?v=0416';
+import { cachedShared, checkShared, sharedQuota } from './shared-verification.js?v=0416';
 import * as pdfjsLib from './vendor/pdf.min.mjs';
 import { getDocument as getOfdDocument } from './vendor/ofdjs.js';
 import { loadDraft, saveDraft, deleteDraft, getProjects, changeProject } from './draft-store.js?v=0414';
 import { exportPrefix, projectStats } from './project-data.js?v=0414';
 import { mountProjects } from './projects.js?v=0414';
-import { extractFinance, financeKey, invoiceTypeLabels, financeAssessment, financeNeedsReview, financialTotals, verificationLabel, verificationKey, verificationResult, migrateVerification, financeOriginalFile, isFinanceAttachment, apiIdentity, apiVerification, planVerification, wasUnsentShared } from './finance.js?v=0415';
+import { extractFinance, financeKey, invoiceTypeLabels, financeAssessment, financeNeedsReview, financialTotals, verificationLabel, verificationKey, verificationResult, migrateVerification, financeOriginalFile, isFinanceAttachment, apiIdentity, apiVerification, planVerification, wasUnsentShared } from './finance.js?v=0416';
 import { createScanReader } from './ocr-client.js?v=20261213-v0410';
 import { clipboardFiles, isTextPasteTarget } from './import-clipboard.js?v=20261125-finance-page';
 import { auditInvoices } from './audit-plugin.js?v=20261213-v0410';
@@ -2353,7 +2353,7 @@ function renderDeleteNotice() {
 
 function matchesInvoiceSearch(record, query) {
   if (!query) return true;
-  if ([record.date, record.number, record.seller, record.buyer, record.buyerTaxId, record.source, record.travelLabel, record.category, reviewTypeLabel(record)].some(value => String(value ?? '').toLocaleLowerCase().includes(query))) return true;
+  if ([record.date, record.number, record.seller, record.buyer, record.buyerTaxId, record.source, record.travelLabel, record.travelSegments, record.category, reviewTypeLabel(record)].some(value => String(value ?? '').toLocaleLowerCase().includes(query))) return true;
   if (!Number.isFinite(record.amount)) return false;
   const priceQuery = query.replace(/[¥￥元,，\s]/g, '');
   if (!/^-?\d+(?:\.\d*)?$/.test(priceQuery)) return false;
@@ -2505,7 +2505,7 @@ function bindSelection() {
 function unbindSelection() {
   if (isLocked()) return;
   const ids=wholeGroups(selectedRecords);
-  for (const r of state.records) if (ids.has(r.id)) { delete r.binding; delete r.travelLabel; }
+  for (const r of state.records) if (ids.has(r.id)) { delete r.binding; delete r.travelLabel; delete r.travelSegments; }
   selectedRecords.clear(); selectionAnchor='';
   render(); toast('已解散组，原顺序不变');
 }
@@ -3021,11 +3021,12 @@ function openTravelPlan(skips=[],ids=null){
     const references=e.requests.map(r=>groups.findIndex(g=>g.request===r)+1).join('、');
     const extra=excluded.filter(pair=>pair.primary===first).map(p=>p.secondary.amount<0?'原抬头红票':'同航班代订票');
     const flags=[...e.warnings,...extra].join(' · ');
+    const segments=e.segments.map(s=>'<small class="travel-leg">'+escapeHtml(s.day.slice(5)+' '+s.time+' '+s.city+' · '+(s.ref?'申请 '+s.ref:'待核对')+(s.outside?' · 超出时段':''))+'<b>¥'+money.format(s.amount)+'</b></small>').join('');
     const names=e.rows.map(r=>r.source+' 第'+r.page+'页').join(' / ');
     return '<li title="'+escapeHtml(names)+'"><span>'+escapeHtml(e.days.map(date).join('、')||'待核对')+'</span><span>'+
       escapeHtml(first.seller || first.source)+(others.length?' ＋ '+others.length+' 份关联资料':'')+
       (e.requests.length>1?'<small>关联申请 '+references+'</small>':'')+
-      (flags?'<em>'+escapeHtml(flags)+'</em>':'')+'</span><b>¥'+money.format(first.amount)+'</b></li>';
+      (flags?'<em>'+escapeHtml(flags)+'</em>':'')+segments+'</span><b>¥'+money.format(first.amount)+'</b></li>';
   }).join('');
   const section=(title,es,open=false)=>'<details'+(open?' open':'')+'><summary>'+escapeHtml(title)+'<b>'+es.length+' 笔</b></summary><ul>'+lines(es)+'</ul></details>';
   const files=(title,names)=>names.length?'<details><summary>'+title+'<b>'+names.length+' 份</b></summary><ul>'+names.map(n=>'<li>'+escapeHtml(n)+'</li>').join('')+'</ul></details>':'';
@@ -3073,6 +3074,9 @@ function applyTravelPlan(){
   }
   for(const e of [...groups.flatMap(g=>g.entries),...loose]){
     const r=e.rows[0];
+    if(e.segments.length){
+      r.travelSegments=e.segments.map(s=>s.day+' '+s.time+' '+s.city+' · '+(s.ref?'申请 '+s.ref:'待核对')+' ¥'+money.format(s.amount)+(s.outside?'（超出申请时段）':''));
+    }
     if(e.warnings.length){
       if(e.warnings.some(w=>/不一致|不在申请期|申请重叠/.test(w))){
         r.reviewReason=[r.reviewReason,...e.warnings].filter(Boolean).join(' · ');
@@ -3418,7 +3422,7 @@ function renderPreviewDetails(record, unit) {
   const status = record?.status === 'review' ? '待核对' : record?.status === 'attachment' ? '附件' : record?.confirmed ? '已人工核对' : '已识别 · 尚未人工核对';
   el('previewDetails').innerHTML = `<div class="preview-amount"><span>票据金额（元）</span><strong>${hasAmount ? `¥${money.format(record.amount)}` : '未识别'}</strong><p>${included ? '计入本批合计' : '未计入本批合计'}${record?.pages?.length > 1 ? ' · 多页金额仅计一次' : ''}</p></div>
     <div class="preview-record-status ${record?.status === 'review' ? 'needs-review' : ''}"><span class="recognition-dot ${record?.status === 'review' ? 'is-red' : 'is-green'}" aria-hidden="true"></span><div><strong>${status}</strong><p>金额来源：${escapeHtml(record?.amountSource || (hasAmount ? '票面自动提取' : '尚未识别'))}</p></div></div>`;
-  el('previewStatusHint').textContent = record?.reviewReason || '';
+  el('previewStatusHint').textContent = [record?.reviewReason,...(record?.travelSegments||[])].filter(Boolean).join('\n');
   el('previewDetailsTitle').textContent = unit.source;
   el('previewDetailsTitle').title = unit.source;
   el('previewPageHint').textContent = record?.pages?.length > 1 ? `原文件第 ${unit.page} 页 · 此发票保留 ${record.pages.length} 页，金额仅计一次` : `原文件第 ${unit.page} 页`;

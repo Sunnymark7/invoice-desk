@@ -63,3 +63,15 @@ test('only a corresponding reissue for a different buyer raises a red ticket exc
   assert.equal(plan(red,[base+' 换开',258,{buyer:'甲公司'}]).redPairs.length,0);
   assert.equal(plan(red).redPairs.length,0);
 });
+
+test('a broken toll description is traffic and not a second itinerary',()=>{
+  const text='电子发票 代收通行 *** 1 8.00 不征税 费 价税合计 入口：甲 出口：乙';
+  assert.equal(travelInvoiceFields(text,{}).category,'交通');
+  assert.equal(travelEvidence(text),null);
+});
+test('map each leg to an application, flag early departures, reject an inconsistent split',()=>{
+  const trip='打车行程单 合计35.00元 上车时间 2026-12-02 08:15甲地市 12.00元 2026-12-10 12:30乙地市 23.00元';
+  const p=plan(request(2,7),request(8,11),['旅客运输服务',35],[trip]);
+  assert.deepEqual(p.loose[0].segments.map(s=>[s.ref,s.amount,s.outside]),[[1,12,true],[2,23,false]]);
+  assert.equal(travelEvidence(trip.replace('23.00','24.00')).segments.length,0);
+});

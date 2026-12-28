@@ -2204,3 +2204,7 @@ body.has-files #resultsPanel::after{opacity:.055;z-index:-1}
 #travelDialog footer{border-top:1px solid #e1eaeb;justify-content:flex-end}
 #travelDialog footer button{padding:10px 20px;min-height:46px}
 .invoice-item-info .binding-tag{max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+
+#travelList .travel-leg{display:flex;justify-content:space-between;gap:6px;padding-block:4px;border-top:1px solid #dfe9ea;flex-wrap:wrap}
+#travelList .travel-leg b{color:#065f56;font-variant-numeric:tabular-nums}
+#previewStatusHint{white-space:pre-line;max-height:9rem;overflow:auto;font-size:.8125rem;color:#814806}

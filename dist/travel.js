@@ -16,6 +16,32 @@ function support(kind,label,days=[],extra={}) {
   return {kind,label,days:unique(days),...extra};
 }
 
+// Show row-level matches only when every departure has one fare in its row
+// and the sum in cents agrees with both the itinerary and its invoice.
+function taxiSegments(table,total) {
+  const rows=[...table.matchAll(/(20\d\d-\d{2}-\d{2})(\d\d:\d\d)([\u4e00-\u9fa5]{2,7}?市)/g)];
+  const segments=[];
+  for(const [i,match] of rows.entries()){
+    const chunk=table.slice(match.index,rows[i+1]?.index);
+    const fares=[...chunk.matchAll(/(\d{1,4}\.\d{2})元/g)];
+    if(fares.length!==1)return [];
+    const [,day,time,city]=match;
+    segments.push({day,time,city,amount:Number(fares[0][1])});
+  }
+  return segments.reduce((n,s)=>n+money(s.amount),0)===money(total)?segments:[];
+}
+
+function segmentRef(seg,requests) {
+  const {found}=requestFor([seg.day],requests,seg.city);
+  if(found.length!==1)return {...seg,ref:null};
+  const {start,end,startTime,endTime}=found[0].info;
+  const outside=Boolean((seg.day===start && startTime && seg.time<startTime) ||
+    (seg.day===end && endTime && seg.time>endTime));
+  return {...seg,ref:requests.indexOf(found[0])+1,outside};
+}
+
+const isToll=t=>/通行费|高速公路服务/.test(t)||(/代收通行/.test(t)&&/入口:.*出口:/.test(t));
+
 export function travelEvidence(text) {
   const t=compact(text);
   if(/审批编号|审批单号/.test(t)&&/出差|外出/.test(t)&&/开始时间|出发时间/.test(t)&&/结束时间|返回时间/.test(t)){
@@ -23,8 +49,10 @@ export function travelEvidence(text) {
     const start=fieldDate(timed,/开始时间:?|出发时间:?/), end=fieldDate(timed,/结束时间:?|返回时间:?/);
     const city=t.match(/(?:出差|外出)地点:?([\u4e00-\u9fa5]{2,12}?)(?=开始时间|出发时间|出差方式|外出方式)/)?.[1] || '';
     const person=t.match(/申请人:?([^:]{2,12}?)申请人部门/)?.[1] || '';
+    const startTime=t.match(/(?:开始时间|出发时间):?20\d\d[./-]\d{1,2}[./-]\d{1,2}(\d\d:\d\d)/)?.[1];
+    const endTime=t.match(/(?:结束时间|返回时间):?20\d\d[./-]\d{1,2}[./-]\d{1,2}(\d\d:\d\d)/)?.[1];
     const approved=/当前审批状态:?已通过|审批状态:?审批通过|审批流程-已通过/.test(t) && !/已撤销|已驳回|未通过|已拒绝/.test(t);
-    return support('request',(/外出/.test(t.slice(0,40))?'外出':'出差')+'申请 · '+city, [start], {start,end,approved,city,person});
+    return support('request',(/外出/.test(t.slice(0,40))?'外出':'出差')+'申请 · '+city, [start], {start,end,approved,city,person,startTime,endTime});
   }
   if(/电子发票.{0,5}(?:航空运输|铁路电子客票)|价税合计/.test(t))return null;
   if(t.includes('结账单')&&t.includes('入住日期')&&t.includes('离店日期')){
@@ -38,9 +66,11 @@ export function travelEvidence(text) {
       amount:fare(t,/发票(?:总)?金额(?:\(元\))?:?¥?(\d+(?:\.\d{1,2})?)/)});
   }
   if(/打车.*行程单|滴滴出行-?行程单|AMAPITINERARY|DIDITRAVEL-?TRIPTABLE/i.test(t)&&!/电子发票|发票号码/.test(t)){
-    const legs=dates(t.split('上车时间')[1]||'');
+    const table=t.split('上车时间')[1]||'';
+    const legs=dates(table);
+    const amount=fare(t,/合计:?¥?(\d+(?:\.\d{1,2})?)元/);
     return support('taxi','打车行程单',legs.length?legs:dates(t.split(/行程起止日期|行程时间/)[1]?.split('行程人')[0]||''),
-      {amount:fare(t,/合计:?¥?(\d+(?:\.\d{1,2})?)元/)});
+      {amount,segments:taxiSegments(table,amount)});
   }
   if(/^(?:行程单)?Itinerary/i.test(t)&&/Booking|E-ticket/i.test(t)){
     return support('air','机票行程附件',dates(t),{flight:flightCode(text),order:t.match(/BookingNo\.(\d{8,})/i)?.[1],
@@ -58,7 +88,7 @@ export function travelInvoiceFields(text,record) {
       out.buyer=names[1];out.seller=names[2];
     }
   }
-  if(/通行费|高速公路服务/.test(t))out.category='交通';
+  if(isToll(t))out.category='交通';
   if(t.includes('航空运输电子客票行程单')){
     const fares=[...t.split('电子客票号码')[0].matchAll(/CNY(\d+\.\d\d)/g)];
     if(fares.length>=2&&t.includes('合计'))out.amount=Number(fares.at(-1)[1]);
@@ -93,7 +123,7 @@ function invoiceMeta(r,text) {
     const end=stay&&start?iso(Number(start.slice(0,4))+(+stay[3]<+stay[1]?1:0),stay[3],stay[4]):'';
     return {kind:'stay',days:unique([start]),start,end};
   }
-  if(t.includes('通行费'))return {kind:'toll',days:unique(dates(t.split('入口:').at(-1)))};
+  if(isToll(t))return {kind:'toll',days:unique(dates(t.split('入口:').at(-1)))};
   if(/快递|收派服务|物流辅助|运输服务.*运费/.test(t))return {kind:'express',days:[]};
   if(/出租车|网约车|代订车服|旅客运输服务|滴滴|打车/.test(t))return {kind:'taxi',days:unique(dates(t.replace(/开票日期:?20\d\d年\d{1,2}月\d{1,2}日/,'')))};
   return {kind:'other',days:[]};
@@ -212,7 +242,8 @@ export function matchTravel(records,units) {
     if(stay && found.length===1 && stay.info.end>found[0].info.end)warnings.push('离店跨期');
     bill.extras.sort((a,b)=>a.r.fileId===b.r.fileId?a.r.page-b.r.page:records.indexOf(a.r)-records.indexOf(b.r));
     const rows=[bill,...bill.extras].map(v=>v.r);
-    const entry={rows,days,requests:found.map(v=>v.r),warnings};
+    const segments=evidence.flatMap(v=>v.info.segments||[]).map(seg=>segmentRef(seg,requests));
+    const entry={rows,days,requests:found.map(v=>v.r),warnings,segments};
     if(found.length===1 && !warnings.some(w=>/不在申请期|重叠/.test(w)))pools.get(found[0]).push(entry);
     else loose.push(entry);
   }
