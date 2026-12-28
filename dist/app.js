@@ -1,14 +1,15 @@
+import { cachedShared, checkShared, sharedQuota } from './shared-verification.js?v=0414';
 import * as pdfjsLib from './vendor/pdf.min.mjs';
 import { getDocument as getOfdDocument } from './vendor/ofdjs.js';
-import { loadDraft, saveDraft, deleteDraft, getProjects, changeProject } from './draft-store.js?v=20261213-v0412';
-import { exportPrefix, projectStats } from './project-data.js?v=20261213-v0412';
-import { mountProjects } from './projects.js?v=20261213-v0412';
-import { extractFinance, financeKey, invoiceTypeLabels, financeAssessment, financeNeedsReview, financialTotals, verificationLabel, verificationKey, verificationResult, migrateVerification, financeOriginalFile, isFinanceAttachment, apiIdentity, apiVerification, planVerification } from './finance.js?v=20261213-v0410';
+import { loadDraft, saveDraft, deleteDraft, getProjects, changeProject } from './draft-store.js?v=0414';
+import { exportPrefix, projectStats } from './project-data.js?v=0414';
+import { mountProjects } from './projects.js?v=0414';
+import { extractFinance, financeKey, invoiceTypeLabels, financeAssessment, financeNeedsReview, financialTotals, verificationLabel, verificationKey, verificationResult, migrateVerification, financeOriginalFile, isFinanceAttachment, apiIdentity, apiVerification, planVerification } from './finance.js?v=0414';
 import { createScanReader } from './ocr-client.js?v=20261213-v0410';
 import { clipboardFiles, isTextPasteTarget } from './import-clipboard.js?v=20261125-finance-page';
 import { auditInvoices } from './audit-plugin.js?v=20261213-v0410';
 import { makeWorkbook, zip } from './workbook.js?v=20261130-v045';
-import { createGuide, createTour, tourPlan, tourSeen, markTourSeen } from './tour.js?v=20261213-v0412';
+import { createGuide, createTour, tourPlan, tourSeen, markTourSeen } from './tour.js?v=0414';
 import { createTourFiles } from './tour-demo.js?v=20261130-v047';
 import { createMileageScanner } from './mileage-scan.js?v=20261213-v0410';
 import { hasMileageLabel, isMileageRecord, mileageCents, mileageFields, parseKilometres, parseMileageText } from './mileage.js?v=20261213-v0410';
@@ -61,6 +62,9 @@ let financeDirty = false;
 let financeVerificationTarget = null;
 let financeRenderRevision = 0;
 let financeApiBusy=false,financeApiConfigured=false,financeApiGeneration=0;
+let verificationSingleId = '', verificationChannel = '', quotaGeneration = 0, quotaStatus = '';
+const sharedEnabled = () => !tourDemo && (window.location.origin === 'https://sunnymark7.github.io' || Boolean(window.invoiceDesktop?.verifyInvoice));
+const usingShared = () => !financeApiConfigured || verificationChannel === 'shared';
 let financeCacheState='loading',financeBatchLast='',financeFormRecordId='',financeNoteOpen=false;
 const financeSkipLabels={handled:'已有记录',attachments:'辅助凭证',invalid:'字段待核对',duplicates:'同票重复'};
 const financePreviewState = { zoom:1, x:0, y:0, rotation:0, unitId:'' };
@@ -436,15 +440,26 @@ el('financeRetryButton').addEventListener('click', retryRecordRecognition);
 el('financeCopyButton').addEventListener('click', copyVerificationFields);
 el('financeOfficialLink').addEventListener('click',openOfficialVerification);
 el('financeRecordVerification').addEventListener('click',openVerificationResult);
-el('financeApiVerify').addEventListener('click',()=>{
-  if(!financeApiConfigured&&financeCacheState==='ready'&&!isLocked()&&!financeDirty&&!previewDirty)openApiConfiguration();
-  else void runApiVerification(false);
+el('financeApiVerify').addEventListener('click',()=>openVerificationPlan(financeRecordId));
+el('financeApiBatch').addEventListener('click',()=>void runApiVerification(!verificationSingleId));
+el('financeApiToolsButton').addEventListener('click',()=>openVerificationPlan());
+el('financeChannel').addEventListener('change',event=>{
+  verificationChannel=event.target.value;
+  renderFinanceBatchPlan();
+  void refreshQuota();
 });
-el('financeApiBatch').addEventListener('click',()=>void runApiVerification(true));
-el('financeApiToolsButton').addEventListener('click',()=>{
-  if(isLocked())return;
-  if(financeDirty||previewDirty)return toast('请先保存或重置当前修改');
-  renderFinanceBatchPlan();el('financeToolsDialog').showModal();void hydrateApiVerification();
+el('financeProviderLink').addEventListener('click', async event=>{
+  if (!window.invoiceDesktop) return;
+  event.preventDefault();
+  try { await window.invoiceDesktop.openLemonPortal(); }
+  catch { el('financeApiConfigMessage').textContent='浏览器打开失败，请访问 https://www.nmy.cn/'; }
+});
+el('verificationIssues').addEventListener('click',()=>{
+  if (financeDirty || !canInspectFinance()) return showFinanceMessage('请先保存或重置修改');
+  const filter = el('financeFilter');
+  filter.value = filter.dataset.applied = 'verification-issue';
+  financeRecordId = financeVisibleRecords(false)[0]?.id || '';
+  renderFinance(); loadFinanceForm(); revealCurrentFinanceRecord(); setFinancePane('fields');
 });
 el('financeToolsClose').addEventListener('click',()=>el('financeToolsDialog').close());
 el('recognitionDismiss').addEventListener('click', dismissImportNotice);
@@ -644,6 +659,7 @@ async function addFiles(fileList, sampleTexts = null) {
   if(tourDemo&&!sampleTexts)return toast('引导中仅使用虚拟发票');
   if(!tourDemo&&el('tourWorkspace').open)return toast('请先退出操作引导');
   if (isLocked()) return toast('正在处理当前批次，请稍候再添加');
+  if (el('moveDialog').open || el('financeToolsDialog').open) return toast('请先关闭当前操作窗口');
   if (el('financeVerificationDialog').open) return toast('请先关闭查验结果登记窗口');
   if (previewDirty) return toast('请先保存或重置核对修改，再添加票据');
   if (financeDirty) { el('financeMessage').textContent = '请先保存或重置财务修改，再添加票据'; return; }
@@ -662,7 +678,18 @@ async function addFiles(fileList, sampleTexts = null) {
   render();
 
   const imageParallel = sampleTexts ? 1 : scanConcurrency();
-  let preparedImages = [];
+  // Files commit in source order. Read at most one small PDF ahead while the
+  // current file commits. OCR is only performed in the normal foreground pass.
+  const pipeline = imageParallel > 1 && items.length >= 8;
+  let preparedImages = [], nextPdf = null;
+  rebuildInvoiceKeys();
+  let refreshTimer, lastRefresh = null;
+  const refreshTable = () => {
+    clearTimeout(refreshTimer);
+    refreshTimer = null;
+    lastRefresh = Date.now();
+    render(false);
+  };
   for (const [index, item] of items.entries()) {
     importActivity.pageDone = importActivity.pageTotal = importActivity.parallel = 0;
     item.status = '识别中';
@@ -679,7 +706,15 @@ async function addFiles(fileList, sampleTexts = null) {
           setProgress(true, fileProgress, `识别 ${item.file.name} · ${preparedImages.length} 路并行`);
         }
         // Commit in input order, never in the order that the recognizers finish.
-        await processFile(item, index, items.length, state, preparedImages.shift());
+        const prepared = preparedImages.shift() || nextPdf;
+        nextPdf = null;
+        const next = items[index + 1];
+        if (!preparedImages.length && next && next.file.size <= 8 * 1024 * 1024 &&
+            /\.pdf$/i.test(next.file.name) && !next.file.type?.startsWith('image/')) {
+          const lane = pipeline && /\.pdf$/i.test(item.file.name) ? (index + 1) % 2 : null;
+          nextPdf = prepareNextPdf(next, lane).catch(error => ({error}));
+        }
+        await processFile(item, index, items.length, state, prepared);
       }
       item.processed = true;
       const reviewPages = state.records.filter(record => record.fileId === item.id && record.status === 'review').length;
@@ -702,9 +737,13 @@ async function addFiles(fileList, sampleTexts = null) {
     importActivity.latestId = item.id;
     importActivity.stage = '正在整理已完成票据';
     renderImportActivity();
-    render();
+    // Progress stays live. Coalesce table and thumbnail work during fast bursts.
+    const wait = lastRefresh == null ? 0 : 140 - (Date.now() - lastRefresh);
+    if (wait <= 0) refreshTable();
+    else if (!refreshTimer) refreshTimer = setTimeout(refreshTable, wait);
   }
-  await releaseOcrWorker();
+  clearTimeout(refreshTimer);
+  await releaseOcrWorker({keepWarm:true});
   state.busy = false;
   reconcileFlightAmounts();
   const sort = getSortDefinition(previousOrderMode);
@@ -800,7 +839,7 @@ async function replaceInvoice(recordId, file) {
     const baseOrder = entries.length ? Math.min(...entries.map(entry => entry.unit.importOrder)) : state.files.indexOf(state.files.find(file => file.id === original.fileId)) * 1000000;
     const nextOrder = Math.min(...batch.units.filter(unit => unit.importOrder > baseOrder).map(unit => unit.importOrder), baseOrder + 1000000);
     const token = crypto.randomUUID();
-    Object.assign(replacement, { id: recordId, confirmed: false, replacementToken: token });
+    Object.assign(replacement, { binding: original.binding, id: recordId, confirmed: false, replacementToken: token });
     units.forEach((unit, index) => Object.assign(unit, { recordId, importOrder: baseOrder + (nextOrder - baseOrder) * index / (units.length + 1) }));
     const history = { kind: 'replace', records: [{ record: cloneHistoryRecord(original), index: recordIndex }], entries,
       replacementId: recordId, replacementToken: token, replacementFileId: item.id, source: original.source };
@@ -864,11 +903,28 @@ async function prepareImageGroup(items, start, limit) {
   });
 }
 
+// Prefetch only searchable text from small single-page PDFs. The serial pass
+// retains ownership of matching, OCR, grouping, error handling and progress.
+async function prepareNextPdf(item, lane) {
+  const source = await readImportFile(item);
+  if (lane === null || source.kind !== 'pdf' || matchingFile(item, state) || (!lane && !pdfWorkers[0])) return source;
+  const pdf = await openLocalPdf(source.bytes, '读取文件超时', lane);
+  source.pdf = pdf;
+  if (pdf.numPages === 1) {
+    try {
+      const page = await withTimeout(pdf.getPage(1), 15000, '读取第 1 页超时');
+      source.content = await withTimeout(page.getTextContent(), 15000, '读取第 1 页文字超时');
+    } catch { /* Normal page handling will retry or flag the source for review. */ }
+  }
+  return source;
+}
+
 async function processFile(item, fileIndex, fileCount, batch = state, prepared = null) {
   const source = await (prepared || readImportFile(item));
   if (source.error) throw source.error;
   const existing = matchingFile(item, batch);
   if (existing) {
+    if (source.pdf) Promise.resolve(source.pdf.destroy?.()).catch(() => {});
     item.pages = existing.pages;
     item.kind = existing.kind;
     item.recognizedPages = 0;
@@ -881,21 +937,45 @@ async function processFile(item, fileIndex, fileCount, batch = state, prepared =
   if (kind === 'image') return processImageFile(item, bytes, fileIndex, fileCount, batch, source.image);
   if (kind === 'ofd') return processOfdFile(item, bytes, fileIndex, fileCount, batch);
   if (kind !== 'pdf') throw new Error('Unsupported file format');
-  return processPdfBytes(item, bytes, fileIndex, fileCount, null, batch);
+  return processPdfBytes(item, bytes, fileIndex, fileCount, null, batch, [], null, source);
 }
 
-// PDF.js retains the worker for the lifetime of each previewable document.
-// Explicit ownership lets many open files use one worker without closing their neighbours.
-let pdfWorker = null;
-async function openLocalPdf(bytes, timeoutMessage) {
+// PDF.js creates a new document cache per invoice. Share only the bundled
+// CMaps, fonts and decoders. Transfer a copy so the cached buffer stays usable.
+const pdfAssetCache = new Map();
+class LocalPdfAssets {
+  constructor(paths) { this.paths = paths; }
+  async fetch({kind,filename}) {
+    if (!['cMapUrl','standardFontDataUrl','wasmUrl'].includes(kind) || !/^[\w.-]+$/.test(filename) || filename.includes('..'))
+      throw new Error('不支持的 PDF 资源');
+    const url = this.paths[kind] + filename;
+    let pending = pdfAssetCache.get(url);
+    if (!pending) {
+      pending = fetch(url).then(async response => {
+        if (!response.ok) throw new Error('PDF 资源读取失败');
+        return new Uint8Array(await response.arrayBuffer());
+      });
+      if (pdfAssetCache.size >= 32) pdfAssetCache.delete(pdfAssetCache.keys().next().value);
+      pdfAssetCache.set(url, pending);
+      pending.catch(() => { if (pdfAssetCache.get(url) === pending) pdfAssetCache.delete(url); });
+    }
+    return (await pending).slice();
+  }
+}
+
+// One reusable worker by default. A second is reserved for bounded lookahead
+// on capable devices. Each document needs its worker until previews are closed.
+let pdfWorkers = [];
+async function openLocalPdf(bytes, timeoutMessage, lane = 0) {
+  let pdfWorker = pdfWorkers[lane] || null;
   if ((!pdfWorker || pdfWorker.destroyed) && pdfjsLib.PDFWorker) {
     let worker;
     try {
       worker = new pdfjsLib.PDFWorker();
       await withTimeout(worker.promise, 10000, 'PDF 引擎初始化超时');
-      pdfWorker = worker;
+      pdfWorkers[lane] = pdfWorker = worker;
       worker.port?.addEventListener?.('error', () => {
-        if (pdfWorker === worker) pdfWorker = null;
+        if (pdfWorkers[lane] === worker) pdfWorkers[lane] = null;
         worker.destroy();
       }, { once:true });
     } catch {
@@ -904,7 +984,7 @@ async function openLocalPdf(bytes, timeoutMessage) {
     }
   }
   const task = pdfjsLib.getDocument({
-    worker: pdfWorker,
+    worker: pdfWorker, BinaryDataFactory: LocalPdfAssets, useWorkerFetch:false,
     data: bytes.slice(),
     cMapUrl: new URL('./vendor/cmaps/', import.meta.url).href,
     cMapPacked: true,
@@ -920,15 +1000,15 @@ async function openLocalPdf(bytes, timeoutMessage) {
 }
 
 function releasePdfDocuments(files) {
-  const worker = pdfWorker;
-  pdfWorker = null;
+  const workers = pdfWorkers;
+  pdfWorkers = [];
   const closing = files.map(async item => item.pdfDoc?.destroy?.());
-  Promise.allSettled(closing).then(() => worker?.destroy());
+  Promise.allSettled(closing).then(() => workers.forEach(worker=>worker?.destroy()));
 }
 
-async function processPdfBytes(item, bytes, fileIndex, fileCount, providedTexts = null, batch = state, providedFallbackTexts = [], mileage = null) {
+async function processPdfBytes(item, bytes, fileIndex, fileCount, providedTexts = null, batch = state, providedFallbackTexts = [], mileage = null, prepared = null) {
   item.pdfBytes = bytes;
-  const pdf = await openLocalPdf(bytes, '读取文件超时');
+  const pdf = prepared?.pdf || await openLocalPdf(bytes, '读取文件超时');
   item.pdfDoc = pdf;
   item.pages = pdf.numPages;
   const pageTexts = [];
@@ -953,17 +1033,13 @@ async function processPdfBytes(item, bytes, fileIndex, fileCount, providedTexts 
   const streaming = !providedTexts && pdf.numPages > 1 && batch === state && state.busy && importActivity?.running;
   const previews = new Map();
   let lastPaint = 0;
+  const pendingPreviews = [];
   function showCompletedPage(page) {
-    const i = page - 1;
-    const text = [pageTexts[i], pageOcrTexts[i]].filter(Boolean).join('\n');
-    const [record] = parsePages([pageTexts[i] || ''], item.file.name, item.id, [], [pageIssues[i]], [pageOcrTexts[i]]);
-    if (!record) return;
-    Object.assign(record, {page, pages:[page], provisional:true, included:false});
-    const unit = { id:crypto.randomUUID(), fileId:item.id, page, source:item.file.name, recordId:record.id, text,
-      importOrder:batch.files.indexOf(item) * 1000000 + i };
-    previews.set(page, {record, unit});
-    if (Date.now() - lastPaint < 250 || completed === pdf.numPages) return;
+    if (completed === pdf.numPages) return;
+    pendingPreviews.push(page);
+    if (lastPaint && Date.now() - lastPaint < 250) return;
     lastPaint = Date.now();
+    for (const n of pendingPreviews.splice(0)) preparePreview(n);
     removePreviews();
     for (const n of [...previews.keys()].sort((a,b)=>a-b)) {
       batch.records.push(previews.get(n).record);
@@ -973,6 +1049,16 @@ async function processPdfBytes(item, bytes, fileIndex, fileCount, providedTexts 
     importActivity.latestPage = page;
     importActivity.latest = '第 ' + page + ' 页 · 整份识别后合并计费';
     render(false);
+  }
+  function preparePreview(page) {
+    const i = page - 1;
+    const text = [pageTexts[i], pageOcrTexts[i]].filter(Boolean).join('\n');
+    const [record] = parsePages([pageTexts[i] || ''], item.file.name, item.id, [], [pageIssues[i]], [pageOcrTexts[i]]);
+    if (!record) return;
+    Object.assign(record, {page, pages:[page], provisional:true, included:false});
+    const unit = { id:crypto.randomUUID(), fileId:item.id, page, source:item.file.name, recordId:record.id, text,
+      importOrder:batch.files.indexOf(item) * 1000000 + i };
+    previews.set(page, {record, unit});
   }
   function removePreviews() {
     if (!previews.size) return;
@@ -989,7 +1075,7 @@ async function processPdfBytes(item, bytes, fileIndex, fileCount, providedTexts 
     let page;
     try {
       page = await withTimeout(pdf.getPage(pageNo), 15000, `读取第 ${pageNo} 页超时`);
-      const content = providedTexts ? null : await withTimeout(page.getTextContent(), 15000, `读取第 ${pageNo} 页文字超时`);
+      const content = providedTexts ? null : prepared?.content || await withTimeout(page.getTextContent(), 15000, `读取第 ${pageNo} 页文字超时`);
       const text = providedTexts?.[pageNo - 1] ?? (content ? textInReadingOrder(content.items, page.getViewport({ scale: 1 })) : '');
       pageTexts[pageNo - 1] = text;
       if (!providedTexts && needsOcrRecognition(text)) {
@@ -1036,7 +1122,9 @@ async function processPdfBytes(item, bytes, fileIndex, fileCount, providedTexts 
   const pageMetas = inferPageOrderMetas(combinedTexts);
   item.orderMeta = detectFileOrderMeta(combinedTexts);
   const parsedRecords = mergeMultiPageRecords(parsePages(pageTexts, item.file.name, item.id, pageMetas, pageIssues, pageOcrTexts));
-  rebuildInvoiceKeys(batch);
+  // addFiles seeds once and updates the index as each invoice commits.
+  // Isolated replacement/retry batches must build their own exclusion index.
+  if (batch !== state || !importActivity?.running) rebuildInvoiceKeys(batch);
   const records = parsedRecords.filter(record => {
     if (!record.included || !Number.isFinite(record.amount)) return true;
     const text = combinedTexts[(record.page || 1) - 1] || '';
@@ -1051,20 +1139,23 @@ async function processPdfBytes(item, bytes, fileIndex, fileCount, providedTexts 
     return true;
   });
   item.recognizedPages = records.length;
+  const recordByPage = new Map();
+  const importBase = batch.files.indexOf(item) * 1000000;
   for (const record of records) {
+    for (const page of record.pages?.length ? record.pages : [record.page]) recordByPage.set(page, record);
     const preview = previews.get(record.page);
     if (preview) record.id = preview.record.id;
   }
   batch.records.push(...records);
   combinedTexts.forEach((text, pageIndex) => {
-    const record = records.find(candidate => candidate.pages?.includes(pageIndex + 1) || candidate.page === pageIndex + 1);
+    const record = recordByPage.get(pageIndex + 1);
     if (!record) {
       return;
     }
     batch.units.push({
       id: previews.get(pageIndex + 1)?.unit.id || crypto.randomUUID(), fileId: item.id, page: pageIndex + 1, source: item.file.name,
       recordId: record.id, orderMeta: pageMetas[pageIndex], text,
-      importOrder: batch.files.indexOf(item) * 1000000 + pageIndex
+      importOrder: importBase + pageIndex
     });
   });
 }
@@ -1180,6 +1271,7 @@ function canvasToJpegBytes(canvas) {
 }
 
 const scanReaders = [];
+let scanIdleTimer;
 let tesseractQueue = Promise.resolve();
 function scanConcurrency() {
   if (typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined') return 1;
@@ -1190,6 +1282,7 @@ function scanConcurrency() {
 }
 
 function scanReader(lane) {
+  clearTimeout(scanIdleTimer);
   return scanReaders[lane] ||= createScanReader();
 }
 
@@ -1258,9 +1351,16 @@ async function ocrCanvasTesseract(canvas, pct, fileName) {
   } finally { active = false; }
 }
 
-async function releaseOcrWorker() {
-  for (const reader of scanReaders) reader?.releaseScanWorker();
-  scanReaders.length = 0;
+async function releaseOcrWorker({keepWarm=false}={}) {
+  // Reuse one local recognizer for consecutive uploads. Never retain the
+  // fallback engine or extra lanes, or reserve memory on a low-memory device.
+  clearTimeout(scanIdleTimer);
+  const keep = keepWarm && scanReaders[0] && globalThis.navigator?.deviceMemory >= 8 && !document.hidden;
+  for (const reader of scanReaders.splice(keep ? 1 : 0)) reader?.releaseScanWorker();
+  if (keep) scanIdleTimer = setTimeout(() => {
+    scanReaders[0]?.releaseScanWorker();
+    scanReaders.length = 0;
+  }, 30000);
   const worker = sharedOcrWorker;
   sharedOcrWorker = null; ocrInitializing = null;
   await worker?.terminate().catch(() => {});
@@ -1767,7 +1867,9 @@ function hasExportablePage(record) {
 }
 
 function countedRecords(records = state.records) {
-  return records.filter(record => record.included && !isFinanceAttachment(record) && Number.isFinite(record.amount) && hasExportablePage(record));
+  const files = new Set(state.files.filter(file => file.pdfDoc && file.pdfBytes).map(file => file.id));
+  const available = new Set(state.units.filter(unit => unit.page > 0 && files.has(unit.fileId)).map(unit => unit.recordId));
+  return records.filter(record => record.included && !isFinanceAttachment(record) && Number.isFinite(record.amount) && available.has(record.id));
 }
 
 function totalAmount(records) {
@@ -1922,6 +2024,7 @@ function renderInvoiceTable() {
     unitsByRecord.get(unit.recordId).push(unit);
   });
   const recordPositions = new Map(state.records.map((record, index) => [record.id, index + 1]));
+  const bindings = groupIndex();
   const existingIds = new Set(state.records.map(record => record.id));
   selectedRecords.forEach(id => { if (!existingIds.has(id)) selectedRecords.delete(id); });
   document.querySelectorAll('[data-filter]').forEach(button => {
@@ -1948,6 +2051,8 @@ function renderInvoiceTable() {
       const units = unitsByRecord.get(record.id) || [];
       const first = units[0];
       const position = recordPositions.get(record.id);
+      const group = bindings.get(record.id);
+      const tag = group ? `<button type="button" class="binding-tag" data-select-group="${record.id}" title="选择整组，共 ${group.size} 条" ${isLocked()?'disabled':''}>组 ${group.number} · ${group.index}/${group.size}</button>` : '';
       const attachment = isFinanceAttachment(record);
       const trip = record.mileage;
       const displayLabel = trip ? mileageDescription(record) : record.seller || '销售方待核对';
@@ -1956,11 +2061,11 @@ function renderInvoiceTable() {
       const statusClass = attachment ? 'attachment' : record.status === 'review' ? 'review' : record.confirmed ? 'confirmed' : 'recognized';
       const disabled = isLocked() ? 'disabled' : '';
       const thumbs = units.map(unit => `<div class="invoice-page"><button class="invoice-page-preview" type="button" data-unit-preview="${unit.id}" aria-label="放大查看${escapeHtml(record.source)}第${unit.page}页${record.confirmed ? '，已人工核对' : ''}"><canvas data-thumb="${unit.id}" aria-hidden="true"></canvas>${record.confirmed ? '<span class="page-confirmed" role="img" aria-label="已人工核对" title="已人工核对"><img src="./vendor/icons/check2.svg" alt=""></span>' : ''}<span class="page-magnifier" aria-hidden="true"><img src="./vendor/icons/search.svg" alt=""></span></button><button class="invoice-page-delete" type="button" data-unit-delete="${unit.id}" aria-label="删除${escapeHtml(record.source)}第${unit.page}页" ${disabled}><img src="./vendor/icons/x-lg.svg" alt=""></button></div>`).join('');
-      return `<div class="invoice-entry" role="listitem"><div class="invoice-sequence"><span class="position-marker" aria-label="第${position}条票据">${position}</span><span class="recognition-dot ${record.status === 'review' ? 'is-red' : 'is-green'}" role="img" aria-label="${status}" title="${status}"></span><button type="button" class="item-select" data-select-record="${record.id}" aria-label="选择第${position}条票据" aria-pressed="${selectedRecords.has(record.id)}" ${disabled}><img src="./vendor/icons/check2.svg" alt=""></button></div><article class="invoice-item ${selectedRecords.has(record.id) ? 'is-selected' : ''}" data-record-id="${record.id}" data-unit-id="${first?.id || ''}">
+      return `<div class="invoice-entry" role="listitem"><div class="invoice-sequence"><button class="position-marker" type="button" data-move-record="${record.id}" title="按整批编号移动" aria-label="移动第${position}条票据" ${disabled || (state.records.length < 2 ? 'disabled' : '')}>${position}</button><span class="recognition-dot ${record.status === 'review' ? 'is-red' : 'is-green'}" role="img" aria-label="${status}" title="${status}"></span><button type="button" class="item-select" data-select-record="${record.id}" aria-label="选择第${position}条票据" aria-pressed="${selectedRecords.has(record.id)}" ${disabled}><img src="./vendor/icons/check2.svg" alt=""></button></div><article class="invoice-item ${group?'is-bound ':''}${selectedRecords.has(record.id) ? 'is-selected' : ''}" data-record-id="${record.id}" data-unit-id="${first?.id || ''}">
         
         <div class="invoice-item-pages">${thumbs || '<span class="no-page">暂无票面，请重试读取</span>'}</div>
-        <div class="invoice-item-info"><strong class="invoice-filename" title="${escapeHtml(record.source)}">${escapeHtml(record.source)}</strong><div class="invoice-facts"><span>${escapeHtml(trip ? trip.kind === 'planned' ? '路线规划' : '已完成行程' : record.date || '日期待核对')}</span></div><span class="${trip ? 'trip-card-mileage' : 'invoice-company'}" title="${escapeHtml(displayLabel)}">${escapeHtml(displayLabel)}</span>${record.reviewReason ? `<p class="invoice-issue">${escapeHtml(record.reviewReason)}</p>` : ''}</div>
-        <footer class="invoice-item-footer"><div class="invoice-item-amount">${(record.included || record.provisional) && Number.isFinite(record.amount) ? `¥ ${money.format(record.amount)}` : !trip && !attachment && !Number.isFinite(record.amount) ? '<span class="amount-missing">金额待补</span>' : '<span>不计入金额</span>'}</div><span class="invoice-status is-${statusClass}" title="${status}">${statusLabel}</span><span class="invoice-category">${escapeHtml(record.category)}</span><div class="invoice-item-controls"><button class="row-action card-select" type="button" data-select-record="${record.id}" aria-pressed="${selectedRecords.has(record.id)}" aria-label="选择${escapeHtml(record.source)}" ${disabled}><svg class="card-action-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path class="selection-tick" d="m8 12 3 3 5-6"/></svg><span data-select-label>${selectedRecords.has(record.id) ? '已选' : '选择'}</span></button><button class="row-action invoice-replace" type="button" data-replace-record="${record.id}" aria-label="替换${escapeHtml(record.source)}整张发票" title="替换整张发票，保留当前位置，可撤销" ${disabled}><svg class="card-action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h15m-4-4 4 4-4 4M20 17H5m4-4-4 4 4 4"/></svg><span>替换</span></button>${!units.some(unit => unit.page > 0 && usableFiles.has(unit.fileId)) ? `<button class="row-action" data-retry="${record.fileId}" ${disabled}>重试读取</button><button class="row-action" data-remove-failed="${record.fileId}" ${disabled}>移除</button>` : ''}</div></footer>
+        <div class="invoice-item-info">${tag}<strong class="invoice-filename" title="${escapeHtml(record.source)}">${escapeHtml(record.source)}</strong><div class="invoice-facts"><span>${escapeHtml(trip ? trip.kind === 'planned' ? '路线规划' : '已完成行程' : record.date || '日期待核对')}</span></div><span class="${trip ? 'trip-card-mileage' : 'invoice-company'}" title="${escapeHtml(displayLabel)}">${escapeHtml(displayLabel)}</span>${record.reviewReason ? `<p class="invoice-issue">${escapeHtml(record.reviewReason)}</p>` : ''}</div>
+        <footer class="invoice-item-footer"><div class="invoice-item-amount">${(record.included || record.provisional) && Number.isFinite(record.amount) ? `¥ ${money.format(record.amount)}` : !trip && !attachment && !Number.isFinite(record.amount) ? '<span class="amount-missing">金额待补</span>' : '<span>不计入金额</span>'}</div><span class="invoice-status is-${statusClass}" title="${status}">${statusLabel}</span><span class="invoice-category">${escapeHtml(record.category)}</span><div class="invoice-item-controls"><button class="row-action card-select" type="button" data-select-record="${record.id}" aria-pressed="${selectedRecords.has(record.id)}" aria-label="选择${escapeHtml(record.source)}" ${disabled}><svg class="card-action-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path class="selection-tick" d="m8 12 3 3 5-6"/></svg><span data-select-label>${selectedRecords.has(record.id) ? '已选' : '选择'}</span></button><button type="button" class="row-action invoice-move" data-move-record="${record.id}" aria-label="移动${escapeHtml(record.source)}" title="输入目标编号移动本张" ${disabled || (state.records.length < 2 ? 'disabled' : '')}><svg class="card-action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 19V4m-4 4 4-4 4 4m6-3v15m-4-4 4 4 4-4"/></svg>移动</button><button class="row-action invoice-replace" type="button" data-replace-record="${record.id}" aria-label="替换${escapeHtml(record.source)}整张发票" title="替换整张发票，保留当前位置，可撤销" ${disabled}><svg class="card-action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h15m-4-4 4 4-4 4M20 17H5m4-4-4 4 4 4"/></svg><span>替换</span></button>${!units.some(unit => unit.page > 0 && usableFiles.has(unit.fileId)) ? `<button class="row-action" data-retry="${record.fileId}" ${disabled}>重试读取</button><button class="row-action" data-remove-failed="${record.fileId}" ${disabled}>移除</button>` : ''}</div></footer>
       </article></div>`;
     });
     reconcileInvoices(body, records, markup);
@@ -2255,6 +2360,21 @@ function updateSelectionVisuals() {
   el('selectionStrip').hidden = !selectedRecords.size;
   el('selectAllButton').hidden = !selectedRecords.size;
   el('projectSelected').hidden = !selectedRecords.size || tourDemo;
+  const chosen = state.records.filter(r => selectedRecords.has(r.id));
+  const withGroups = wholeGroups(selectedRecords);
+  const groups = chosen.length ? boundRecords() : new Map();
+  const groupIds = new Set(chosen.map(r => r.binding?.id).filter(id=>groups.has(id)));
+  const sameGroup = groupIds.size===1 && chosen.every(r => groupIds.has(r.binding?.id));
+  el('bindSelected').hidden = chosen.length < 2 || sameGroup;
+  const available = chosen.length ? new Set(state.units.map(u=>u.recordId)) : null;
+  el('bindSelected').disabled = isLocked() || chosen.some(r => !available.has(r.id));
+  el('bindSelected').textContent = groupIds.size ? `合并成组（${withGroups.size} 条）` : '绑定成组';
+  el('unbindSelected').hidden = !groupIds.size;
+  el('unbindSelected').disabled = isLocked();
+  el('unbindSelected').textContent = groupIds.size>1 ? `解散 ${groupIds.size} 组` : '解散组';
+  el('moveSelectedButton').textContent = withGroups.size > chosen.length ? `整组移动（${withGroups.size} 条）` : '移动到…';
+  el('moveSelectedButton').hidden = !selectedRecords.size;
+  el('moveSelectedButton').disabled = isLocked() || withGroups.size >= state.records.length;
   el('projectSelected').disabled = isLocked();
   el('mergeSelectedButton').hidden = !selectedRecords.size;
   el('mergeSelectedButton').disabled = isLocked() || !state.units.some(unit => selectedRecords.has(unit.recordId));
@@ -2284,47 +2404,127 @@ function updateSelectionVisuals() {
   el('selectionSummary').textContent = selectedRecords.size ? `已选 ${selectedRecords.size} 条${hiddenCount ? `（隐藏 ${hiddenCount} 条）` : ''}` : '';
 }
 
-function moveSelectedRecordsToTarget(recordId, targetId) {
-  if (isLocked() || recordId === targetId) return false;
-  const ids = selectedRecords.has(recordId) ? selectedRecords : new Set([recordId]);
-  if (ids.has(targetId)) return false;
-  const sourceIndex = state.records.findIndex(record => record.id === recordId);
-  const targetIndex = state.records.findIndex(record => record.id === targetId);
-  if (sourceIndex < 0 || targetIndex < 0) return false;
-  const moving = state.records.filter(record => ids.has(record.id));
-  const remaining = state.records.filter(record => !ids.has(record.id));
-  const insertAt = remaining.findIndex(record => record.id === targetId) + (sourceIndex < targetIndex ? 1 : 0);
-  remaining.splice(insertAt, 0, ...moving);
-  state.records = remaining;
+// Binding is independent from reimbursement, invoice identity and automatic pairing.
+function boundRecords() {
   const groups = new Map();
-  state.units.forEach(unit => { if (!groups.has(unit.recordId)) groups.set(unit.recordId, []); groups.get(unit.recordId).push(unit); });
-  state.units = state.records.flatMap(record => groups.get(record.id) || []);
+  for (const r of state.records) if (r.binding?.id) {
+    if (!groups.has(r.binding.id)) groups.set(r.binding.id, []);
+    groups.get(r.binding.id).push(r);
+  }
+  for (const [id, members] of groups) {
+    if (members.length < 2) groups.delete(id);
+    else members.sort((a,b)=>a.binding.order-b.binding.order);
+  }
+  return groups;
+}
+
+function groupIndex() {
+  const index = new Map();
+  for (const members of boundRecords().values()) members.forEach((r,i)=>{
+    index.set(r.id, {number:members[0].binding.number, index:i+1, size:members.length, members});
+  });
+  return index;
+}
+
+function wholeGroups(ids) {
+  const expanded = new Set(ids);
+  if (!ids.size) return expanded;
+  const groups = new Set(state.records.filter(r=>ids.has(r.id)).map(r=>r.binding?.id).filter(Boolean));
+  if (groups.size) for (const r of state.records) if (groups.has(r.binding?.id)) expanded.add(r.id);
+  return expanded;
+}
+
+function selectGroup(recordId) {
+  if (isLocked()) return;
+  selectedRecords.clear();
+  wholeGroups(new Set([recordId])).forEach(id=>selectedRecords.add(id));
+  selectionAnchor=recordId;
+  updateSelectionVisuals();
+}
+
+function bindSelection() {
+  if (isLocked() || selectedRecords.size<2) return;
+  const ids=wholeGroups(selectedRecords);
+  const members=state.records.filter(r=>ids.has(r.id));
+  const available = new Set(state.units.map(u=>u.recordId));
+  if (members.length!==ids.size || members.some(r=>!available.has(r.id))) return toast('请先补齐所选票据的原件');
+  const id=crypto.randomUUID();
+  const number=state.records.reduce((max,r)=>Math.max(max,r.binding?.number||0),0)+1;
+  const first=state.records.indexOf(members[0]);
+  placeRecords(ids,first+1);
+  members.forEach((r,order)=>{ r.binding={id,number,order}; });
+  selectedRecords.clear();selectionAnchor='';
+  setOrderMode('manual');render();
+  highlightPlacement(ids);
+  toast(`已绑定组 ${number} · ${members.length} 条，排序时保持组内顺序`);
+}
+
+function unbindSelection() {
+  if (isLocked()) return;
+  const ids=wholeGroups(selectedRecords);
+  for (const r of state.records) if (ids.has(r.id)) delete r.binding;
+  selectedRecords.clear(); selectionAnchor='';
+  render(); toast('已解散组，原顺序不变');
+}
+el('bindSelected').addEventListener('click',bindSelection);
+el('unbindSelected').addEventListener('click',unbindSelection);
+
+function splitsGroup(remaining, position) {
+  const group=remaining[position-2]?.binding?.id;
+  return Boolean(group && group===remaining[position-1]?.binding?.id);
+}
+
+function highlightPlacement(ids) {
+  const rows=[...el('invoiceBody').querySelectorAll('.invoice-entry')].filter(row=>ids.has(row.dataset.key));
+  rows[0]?.querySelector('.invoice-move')?.focus({preventScroll:true});
+  rows[0]?.scrollIntoView({block:'nearest', inline:'nearest'});
+  if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+    for (const row of rows.slice(0,12)) row.querySelector('.invoice-item')?.animate?.(
+      [{boxShadow:'0 0 0 3px #129785'}, {boxShadow:'0 0 0 3px transparent'}], {duration:1250});
+}
+
+// A position is the final one-based record number, including hidden records and attachments.
+function placeRecords(ids, position) {
+  if (isLocked() || !ids.size || !Number.isInteger(position)) return false;
+  const moving = [], remaining = [];
+  for (const record of state.records) (ids.has(record.id) ? moving : remaining).push(record);
+  if (moving.length !== ids.size || position < 1 || position > remaining.length + 1) return false;
+  if (splitsGroup(remaining,position)) return false;
+  const next = [...remaining.slice(0, position - 1), ...moving, ...remaining.slice(position - 1)];
+  if (next.every((record, i) => record === state.records[i])) return false;
+  const groups = new Map();
+  for (const unit of state.units) {
+    if (!groups.has(unit.recordId)) groups.set(unit.recordId, []);
+    groups.get(unit.recordId).push(unit);
+  }
+  const units = next.flatMap(record => groups.get(record.id) || []);
+  if (units.length !== state.units.length) return false;
+  state.records = next;
+  state.units = units;
   setOrderMode('manual');
   return true;
 }
 
+function moveSelectedRecordsToTarget(recordId, targetId) {
+  const from = state.records.findIndex(record => record.id === recordId);
+  const to = state.records.findIndex(record => record.id === targetId);
+  return from >= 0 && to >= 0 && moveSelectedRecordsAtGap(recordId, targetId, from < to);
+}
+
 function moveSelectedRecordsAtGap(recordId, targetId, after) {
-  if (isLocked()) return false;
-  const ids = selectedRecords.has(recordId) ? selectedRecords : new Set([recordId]);
-  if (ids.has(targetId)) return false;
-  const moving = state.records.filter(record => ids.has(record.id));
+  const ids = wholeGroups(selectedRecords.has(recordId) ? selectedRecords : new Set([recordId]));
   const remaining = state.records.filter(record => !ids.has(record.id));
-  const targetIndex = remaining.findIndex(record => record.id === targetId);
-  if (!moving.length || targetIndex < 0) return false;
-  remaining.splice(targetIndex + (after ? 1 : 0), 0, ...moving);
-  if (remaining.every((record, index) => record.id === state.records[index].id)) return false;
-  state.records = remaining;
-  const groups = new Map();
-  state.units.forEach(unit => { if (!groups.has(unit.recordId)) groups.set(unit.recordId, []); groups.get(unit.recordId).push(unit); });
-  state.units = state.records.flatMap(record => groups.get(record.id) || []);
-  setOrderMode('manual');
-  return true;
+  const target = remaining.findIndex(record => record.id === targetId);
+  if (target<0) return false;
+  const group = groupIndex().get(targetId);
+  const start = target + 2 - (group?.index || 1);
+  return placeRecords(ids, start + (after ? group?.size || 1 : 0));
 }
 
 function createDragCardPreview(drag, body) {
   const source = drag.capture;
   const rect = source.getBoundingClientRect();
-  const scale = Math.min(1, 410 / rect.width);
+  const scale = Math.min(.66, 310 / rect.width, 275 / rect.height);
   const viewZoom = viewScale / 100;
   const sourceWidth = rect.width / viewZoom;
   const ghost = document.createElement('div');
@@ -2336,7 +2536,7 @@ function createDragCardPreview(drag, body) {
   layer.style.width = `${sourceWidth}px`;
   layer.style.zoom = String(viewZoom);
   layer.style.transform = `scale(${scale})`;
-  const selected = [...body.querySelectorAll('[data-record-id]')].filter(item => selectedRecords.has(item.dataset.recordId) && item !== source);
+  const selected = [...body.querySelectorAll('[data-record-id]')].filter(item => drag.ids.has(item.dataset.recordId) && item !== source);
   const cards = [source, ...selected].slice(0, 3);
   cards.reverse().forEach((card, index) => {
     const clone = card.cloneNode(true);
@@ -2358,47 +2558,68 @@ function createDragCardPreview(drag, body) {
   drag.preview = ghost;
   drag.offsetX = (drag.x - rect.left) * scale;
   drag.offsetY = (drag.y - rect.top) * scale;
-  drag.dropBoxes = [...body.querySelectorAll('[data-record-id]')].filter(item => !selectedRecords.has(item.dataset.recordId)).map(node => {
-    const box = node.getBoundingClientRect();
-    return { node, id: node.dataset.recordId, left: box.left + window.scrollX, right: box.right + window.scrollX, top: box.top + window.scrollY, bottom: box.bottom + window.scrollY };
-  });
-}
-
-function showDragInsertion(drag, body, clientX, clientY) {
-  drag.preview.style.transform = `translate3d(${clientX - drag.offsetX}px,${clientY - drag.offsetY}px,0)`;
-  body.querySelectorAll('.invoice-item').forEach(item => {
-    item.classList.remove('gap-left', 'gap-right', 'gap-up', 'gap-down', 'is-drop-target');
-    item.classList.toggle('is-moving', selectedRecords.has(item.dataset.recordId));
-  });
-  const x = clientX + window.scrollX, y = clientY + window.scrollY;
-  const boxes = drag.dropBoxes;
-  let target, distance = Infinity;
-  boxes.forEach(box => {
-    const dx = Math.max(box.left - x, 0, x - box.right), dy = Math.max(box.top - y, 0, y - box.bottom);
-    const nextDistance = dx * dx + dy * dy;
-    if (nextDistance < distance) { target = box; distance = nextDistance; }
-  });
-  const marker = el('dragInsertMarker');
-  if (!target || distance > 14400) { marker.hidden = true; drag.gap = null; return; }
-  const grid = layoutMode === 'grid';
-  const after = grid ? x >= (target.left + target.right) / 2 : y >= (target.top + target.bottom) / 2;
-  drag.gap = { targetId: target.id, after };
-  const boundary = boxes.indexOf(target) + (after ? 1 : 0);
-  const left = boxes[boundary - 1], right = boxes[boundary];
-  left?.node.classList.add(grid ? 'gap-left' : 'gap-up');
-  right?.node.classList.add(grid ? 'gap-right' : 'gap-down');
-  marker.hidden = false;
-  marker.classList.toggle('is-horizontal', !grid);
-  if (grid) {
-    const sameRow = left && right && Math.abs(left.top - right.top) < 10;
-    const markerX = sameRow ? (left.right + right.left) / 2 : after ? target.right + 9 : target.left - 9;
-    Object.assign(marker.style, { left: `${markerX - window.scrollX - 2}px`, top: `${target.top - window.scrollY}px`, width: '4px', height: `${target.bottom - target.top}px` });
-  } else {
-    const markerY = left && right ? (left.bottom + right.top) / 2 : after ? target.bottom + 8 : target.top - 8;
-    Object.assign(marker.style, { left: `${target.left - window.scrollX}px`, top: `${markerY - window.scrollY - 2}px`, width: `${target.right - target.left}px`, height: '4px' });
+  // Measure once in list coordinates, independent of scroll and gap transforms.
+  const top = body.getBoundingClientRect().top;
+  const groups = groupIndex();
+  const positions = new Map(state.records.filter(r=>!drag.ids.has(r.id)).map((r,i)=>[r.id,i+1]));
+  drag.boxes = [];
+  const edges = new Map();
+  for (const node of body.querySelectorAll('[data-record-id]')) {
+    const id = node.dataset.recordId;
+    if (drag.ids.has(id)) { node.classList.add('is-moving'); continue; }
+    const group = groups.get(id), box = node.getBoundingClientRect();
+    const first = positions.get(id) - (group?.index || 1) + 1;
+    const entry = {node, first, end:first+(group?.size || 1), left:box.left, right:box.right, top:box.top-top, bottom:box.bottom-top};
+    const range = edges.get(first) || {start:entry};
+    range.finish = entry;
+    edges.set(first, range);
+    entry.range = range;
+    drag.boxes.push(entry);
   }
 }
 
+function showDragInsertion(drag, body, x, clientY) {
+  const scroller = el('invoiceScroll'), bounds = scroller.getBoundingClientRect();
+  const top = body.getBoundingClientRect().top, y = clientY - top;
+  const inside = x >= bounds.left && x <= bounds.right && clientY >= bounds.top && clientY <= bounds.bottom;
+  const grid = layoutMode === 'grid';
+  let target, distance = Infinity;
+  if (inside) for (const box of drag.boxes) {
+    const dx = Math.max(box.left - x, 0, x - box.right), dy = Math.max(box.top - y, 0, y - box.bottom);
+    if (dx * dx + dy * dy < distance) { target = box; distance = dx * dx + dy * dy; }
+  }
+  drag.preview.style.transform = 'translate3d('+(x-drag.offsetX)+'px,'+(clientY-drag.offsetY)+'px,0)';
+  const marker = el('dragInsertMarker'), badge = el('dragSelectionBadge');
+  const valid = target && distance <= 120 ** 2;
+  const after = valid && (grid ? x >= (target.left + target.right)/2 : y >= (target.top + target.bottom)/2);
+  const edge = valid ? (after ? target.range.finish : target.range.start) : null;
+  const position = valid ? (after ? target.end : target.first) : 0;
+  if (edge !== drag.edge || position !== drag.position) {
+    drag.edge?.node.classList.remove('gap-left','gap-right','gap-up','gap-down');
+    edge?.node.classList.add(grid ? (after?'gap-left':'gap-right') : (after?'gap-up':'gap-down'));
+    drag.edge = edge;
+    drag.position = position;
+    const end = position + drag.ids.size - 1;
+    badge.textContent = !valid ? '松开取消' : '移至第 '+position+(end>position?'–'+end:'')+' 条'+(target.end-target.first>1 ? (after?' · 组后':' · 组前'):'');
+    badge.hidden = false;
+    marker.classList.toggle('is-horizontal',!grid);
+  }
+  badge.style.left = Math.max(6,Math.min(x+16,window.innerWidth-194))+'px';
+  badge.style.top = (clientY+60>bounds.bottom ? clientY-48 : clientY+16)+'px';
+  marker.hidden = !valid;
+  if (valid) {
+    const lineY = top + (grid ? edge.top : after ? edge.bottom+6 : edge.top-6);
+    const t = Math.max(bounds.top+4,lineY), b = Math.min(bounds.bottom-4,top+edge.bottom);
+    marker.hidden = grid ? b <= t : lineY < bounds.top || lineY > bounds.bottom;
+    Object.assign(marker.style,grid ?
+      {left:((after?edge.right+6:edge.left-6)-2)+'px',top:t+'px',width:'4px',height:(b-t)+'px'} :
+      {left:edge.left+'px',top:(lineY-2)+'px',width:(edge.right-edge.left)+'px',height:'4px'});
+  }
+  const zone = Math.min(82,bounds.height / 4);
+  if (!inside || zone <= 0) return 0;
+  const speed = Math.max(0,1-Math.min(clientY-bounds.top,bounds.bottom-clientY)/zone);
+  return Math.sign(clientY-(bounds.top+bounds.bottom)/2)*speed*speed*18;
+}
 
 let selectionHandlersInstalled = false;
 function setupListReordering(body) {
@@ -2410,6 +2631,8 @@ function setupListReordering(body) {
     const data = button.dataset;
     if (data.retry) retryFailedFile(data.retry);
     else if (data.removeFailed) removeFailedFile(data.removeFailed);
+    else if (data.selectGroup) selectGroup(data.selectGroup);
+    else if (data.moveRecord) openMoveDialog(data.moveRecord);
     else if (data.replaceRecord) requestInvoiceReplacement(data.replaceRecord);
     else if (data.unitPreview) openPreview(data.unitPreview);
     else if (data.unitDelete) deletePage(data.unitDelete);
@@ -2418,7 +2641,23 @@ function setupListReordering(body) {
   let drag;
   let suppressClickUntil = 0;
   const region = el('invoiceCollection');
+  const scroller = el('invoiceScroll');
+  const paint = now => {
+    if (!drag?.preview) return;
+    drag.frame = 0;
+    const speed = showDragInsertion(drag, body, drag.clientX, drag.clientY);
+    const before = scroller.scrollTop;
+    if (speed) scroller.scrollTop += Math.sign(speed)*Math.max(1,Math.abs(speed)*Math.min(2,(now-(drag.lastFrame || now-16))/16));
+    drag.lastFrame = now;
+    if (scroller.scrollTop !== before) schedulePaint();
+  };
+  const schedulePaint = () => {
+    if (drag?.preview && !drag.frame) drag.frame = requestAnimationFrame(paint);
+  };
+  scroller.addEventListener('scroll',schedulePaint,{passive:true});
   const clean = () => {
+    if (!drag) return;
+    if (drag.frame) cancelAnimationFrame(drag.frame);
     body.querySelectorAll('.invoice-item').forEach(item => item.classList.remove('is-moving', 'is-drop-target', 'gap-left', 'gap-right', 'gap-up', 'gap-down'));
     drag?.preview?.remove();
     el('dragInsertMarker').hidden = true;
@@ -2427,8 +2666,11 @@ function setupListReordering(body) {
     if (drag?.capture?.hasPointerCapture?.(drag.pointerId)) drag.capture.releasePointerCapture(drag.pointerId);
     drag = null;
   };
+  window.addEventListener('blur',clean);
+  window.addEventListener('resize',clean);
   document.addEventListener('pointerdown', event => {
-    if (state.activeView === 'finance' || isLocked() || event.button !== 0 || !state.records.length) return;
+    suppressClickUntil = 0;
+    if (drag || state.activeView === 'finance' || isLocked() || event.button !== 0 || !state.records.length) return;
     if (event.target.closest?.('dialog,.workspace-fixed,.topbar,.workspace-toolbar,.summary-grid,.batch-tools,.selection-actions,.page-delete-notice,.undo-empty-toast,.toast')) return;
     if (!event.target.closest?.('[data-record-id]') && event.clientY < region.getBoundingClientRect().top - 18) return;
     const item = event.target.closest('[data-record-id]');
@@ -2460,23 +2702,21 @@ function setupListReordering(body) {
       return;
     }
     if (!drag.preview) {
-      if (!selectedRecords.has(drag.recordId) || drag.modifiers.ctrlKey || drag.modifiers.metaKey || drag.modifiers.shiftKey) selectInvoice(drag.recordId, drag.modifiers);
+      drag.ids = wholeGroups(selectedRecords.has(drag.recordId) ? selectedRecords : new Set([drag.recordId]));
       createDragCardPreview(drag, body);
     }
-    showDragInsertion(drag, body, event.clientX, event.clientY);
-    const badge = el('dragSelectionBadge');
-    badge.hidden = false; badge.textContent = `移动 ${selectedRecords.size || 1} 条票据`;
-    Object.assign(badge.style, { left: `${event.clientX + 16}px`, top: `${event.clientY + 14}px` });
-    const scroller = el('invoiceScroll'), bounds = scroller.getBoundingClientRect();
-    if (event.clientY < bounds.top + 40) scroller.scrollBy({ top: -12 });
-    if (event.clientY > bounds.bottom - 40) scroller.scrollBy({ top: 12 });
+    drag.clientX = event.clientX;
+    drag.clientY = event.clientY;
+    schedulePaint();
   });
   document.addEventListener('pointerup', event => {
     if (!drag || event.pointerId !== drag.pointerId) return;
-    const { kind, moved, recordId, gap, additive, modifiers, interactive } = drag;
+    if (drag.preview) showDragInsertion(drag,body,event.clientX,event.clientY);
+    const { kind, moved, recordId, ids, position, additive, modifiers, interactive } = drag;
     clean();
-    if (kind === 'items' && moved && gap && moveSelectedRecordsAtGap(recordId, gap.targetId, gap.after)) {
-      render(); toast('已更新所选票据与导出顺序');
+    if (kind === 'items' && moved && position && placeRecords(ids,position)) {
+      render(); highlightPlacement(ids);
+      toast('已移至第 '+position+(ids.size>1?'–'+(position+ids.size-1):'')+' 条');
     } else if (kind === 'items' && !moved && (!interactive || modifiers.ctrlKey || modifiers.metaKey || modifiers.shiftKey)) {
       selectInvoice(recordId, modifiers);
     } else if (kind === 'rect' && !moved && !additive.length) {
@@ -2496,7 +2736,7 @@ function setupListReordering(body) {
     if (state.activeView === 'finance' || isLocked() || document.querySelector('dialog[open]') || event.target?.closest?.('input,select,textarea,[contenteditable]')) return;
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
       event.preventDefault(); visibleInvoiceRecords().forEach(record => selectedRecords.add(record.id)); updateSelectionVisuals();
-    } else if (event.key === 'Escape') { clean(); selectedRecords.clear(); selectionAnchor = ''; updateSelectionVisuals(); }
+    } else if (event.key === 'Escape') { if (drag) { clean(); return; } selectedRecords.clear(); selectionAnchor = ''; updateSelectionVisuals(); }
   });
 }
 
@@ -2508,15 +2748,81 @@ function moveRecordToPosition(recordId, position) {
     toast(`请输入 1 到 ${state.records.length} 的顺序编号`);
     return false;
   }
-  if (from === position - 1) return false;
-  const [record] = state.records.splice(from, 1);
-  state.records.splice(position - 1, 0, record);
-  const groups = new Map();
-  state.units.forEach(unit => { if (!groups.has(unit.recordId)) groups.set(unit.recordId, []); groups.get(unit.recordId).push(unit); });
-  state.units = state.records.flatMap(item => groups.get(item.id) || []);
-  setOrderMode('manual');
-  return true;
+  return placeRecords(wholeGroups(new Set([recordId])), position);
 }
+
+let movePlan = null;
+function openMoveDialog(recordId) {
+  if (isLocked() || state.activeView !== 'review') return;
+  const ids = wholeGroups(recordId ? new Set([recordId]) : selectedRecords);
+  const all = state.records.map(r => r.id);
+  const first = all.findIndex(id => ids.has(id));
+  const remaining = state.records.filter(r => !ids.has(r.id));
+  if (!remaining.length) return toast('整批已绑定为一组，解散组后可单独移动');
+  if (first < 0 || all.length - remaining.length !== ids.size) return;
+  const max = remaining.length + 1;
+  movePlan = { ids, all, first, remaining, max };
+  const batch = ids.size > 1;
+  const hidden = ids.size - visibleInvoiceRecords().filter(r => ids.has(r.id)).length;
+  el('moveTitle').textContent = batch ? `移动选中的 ${ids.size} 条` : '移动票据';
+  el('moveSource').textContent = batch
+    ? '保留所选票据的相对顺序' + (hidden ? `，含筛选隐藏的 ${hidden} 条` : '')
+    : `当前第 ${first + 1} 条 · ${state.records[first].source}`;
+  el('moveRange').textContent = (batch ? '起始编号 ' : '') + `1–${max}`;
+  el('movePosition').value = String(first + 1);
+  previewMove();
+  el('moveDialog').showModal();
+  el('movePosition').select?.();
+}
+
+function previewMove() {
+  if (!movePlan) return;
+  const {ids, all, first, remaining, max} = movePlan;
+  const raw = el('movePosition').value.trim().normalize('NFKC');
+  const n = Number(raw);
+  const valid = /^\d+$/.test(raw) && Number.isInteger(n) && n >= 1 && n <= max;
+  const same = valid && first === n - 1 && all.slice(first, first + ids.size).every(id => ids.has(id));
+  if (valid && splitsGroup(remaining,n)) {
+    const group=groupIndex().get(remaining[n-1].id);
+    const before=n-group.index+1;
+    el('movePreview').textContent=`第 ${n} 条位于组 ${group.number} 内，请选组前 ${before} 或组后 ${before+group.size}`;
+    el('moveSubmit').disabled=true;
+    el('movePosition').setAttribute('aria-invalid','true');
+    return null;
+  }
+  el('movePosition').setAttribute('aria-invalid', String(!valid));
+  el('moveSubmit').disabled = !valid || same;
+  const next = remaining[n - 1];
+  const range = ids.size > 1 ? `${n}–${n + ids.size - 1}` : n;
+  el('movePreview').textContent = !valid ? `请输入 1 到 ${max} 的整数` : same ? '输入新编号，按回车确认' :
+    `移至第 ${range} 条 · ` + (next ? `排在「${next.source}」前` : '排在整批最后');
+  return valid && !same ? n : null;
+}
+
+el('moveSelectedButton').addEventListener('click', () => openMoveDialog());
+el('movePosition').addEventListener('input', previewMove);
+for (const id of ['moveFirst', 'moveLast']) el(id).addEventListener('click', () => {
+  el('movePosition').value = String(id === 'moveFirst' ? 1 : movePlan.max);
+  previewMove();
+  el('movePosition').select?.();
+});
+for (const id of ['moveCancel', 'moveClose']) el(id).addEventListener('click', () => el('moveDialog').close());
+el('moveDialog').addEventListener('close', () => { movePlan = null; });
+el('moveForm').addEventListener('submit', event => {
+  event.preventDefault();
+  const position = previewMove();
+  if (!position || isLocked()) return;
+  const { ids, all } = movePlan;
+  if (all.length !== state.records.length || all.some((id, i) => state.records[i].id !== id)) {
+    el('moveDialog').close();
+    return toast('票据顺序已改变，请重新选择');
+  }
+  if (!placeRecords(ids, position)) return;
+  el('moveDialog').close();
+  render();
+  highlightPlacement(ids);
+  toast(ids.size === 1 ? `已移至整批第 ${position} 条` : `已移至第 ${position}–${position + ids.size - 1} 条`);
+});
 
 function moveGroupBefore(fromId, toId) {
   const source = state.units.find(unit => unit.id === fromId), target = state.units.find(unit => unit.id === toId);
@@ -2652,7 +2958,10 @@ async function renderUnitThumbnail(unit, canvas) {
 function autoArrangeFiles(silent = false) {
   if (isLocked()) return;
   // Old paired drafts can contain the same page ID multiple times.
-  const original = [...new Map(state.units.map(unit => [unit.id, unit])).values()];
+  const all = [...new Map(state.units.map(unit => [unit.id, unit])).values()];
+  const bound = groupIndex(), counts = new Map();
+  for (const u of all) counts.set(u.recordId,(counts.get(u.recordId)||0)+1);
+  const original = all.filter(u=>!bound.has(u.recordId) && counts.get(u.recordId)===1);
   const groups = [];
   const flightTypes = ['flight-boarding', 'flight-invoice', 'flight-itinerary'];
   const flightRank = { 'flight-boarding': 0, 'flight-invoice': 1, 'flight-itinerary': 2 };
@@ -2706,7 +3015,7 @@ function autoArrangeFiles(silent = false) {
   groups.forEach((group, index) => group.forEach(unit => memberToGroup.set(unit.id, index)));
   const emitted = new Set();
   const arranged = [];
-  original.forEach(unit => {
+  all.forEach(unit => {
     const groupIndex = memberToGroup.get(unit.id);
     if (groupIndex == null) arranged.push(unit);
     else if (!emitted.has(groupIndex)) {
@@ -2729,7 +3038,7 @@ function restoreImportOrder() {
   setOrderMode('import');
   syncRecordsToUnits();
   render();
-  toast('已恢复文件导入顺序及原始页序');
+  toast(boundRecords().size?'已恢复导入顺序，保留组内顺序':'已恢复文件导入顺序及原始页序');
 }
 
 function invoiceSortGroups() {
@@ -2737,18 +3046,34 @@ function invoiceSortGroups() {
   const flightRank = { 'flight-boarding': 0, 'flight-invoice': 1, 'flight-itinerary': 2 };
   const groups = [], consumed = new Set();
   const records = new Map(state.records.map(record => [record.id, record]));
+  // Index once. Only pair single-page records so a linked page cannot be consumed twice.
+  const byRecord = new Map(), flights = new Map(), bound = groupIndex();
+  for (const unit of state.units) {
+    if (!byRecord.has(unit.recordId)) byRecord.set(unit.recordId, []);
+    byRecord.get(unit.recordId).push(unit);
+  }
+  for (const unit of state.units) {
+    const { key, type } = unit.orderMeta || {};
+    if (bound.has(unit.recordId) || !key || !flightTypes.includes(type) || byRecord.get(unit.recordId).length > 1) continue;
+    if (!flights.has(key)) flights.set(key, []);
+    flights.get(key).push(unit);
+  }
   state.units.forEach((unit, index) => {
     if (consumed.has(unit.id)) return;
-    let members = state.units.filter(candidate => candidate.recordId === unit.recordId);
+    let members = byRecord.get(unit.recordId);
     const key = unit.orderMeta?.key;
-    if (members.length === 1 && key && flightTypes.includes(unit.orderMeta?.type)) {
-      members = state.units.filter(candidate => candidate.orderMeta?.key === key && flightTypes.includes(candidate.orderMeta?.type) && !consumed.has(candidate.id));
+    const manual = bound.get(unit.recordId);
+    if (manual) {
+      members = manual.members.flatMap(r=>byRecord.get(r.id)||[]);
+    } else if (members.length === 1 && flights.has(key) && flightTypes.includes(unit.orderMeta?.type)) {
+      members = flights.get(key);
     } else if (members.length === 1 && unit.orderMeta?.type === 'taxi-invoice') {
       const following = state.units[index + 1];
-      if (following?.orderMeta?.type === 'taxi-itinerary' && !consumed.has(following.id)) members.push(following);
+      if (following?.orderMeta?.type === 'taxi-itinerary' && !consumed.has(following.id)
+          && !bound.has(following.recordId) && byRecord.get(following.recordId).length === 1) members = [unit, following];
     }
     members.forEach(candidate => consumed.add(candidate.id));
-    members.sort((a, b) => (flightRank[a.orderMeta?.type] ?? 9) - (flightRank[b.orderMeta?.type] ?? 9));
+    if (members === flights.get(key)) members.sort((a, b) => flightRank[a.orderMeta.type] - flightRank[b.orderMeta.type]);
     const billable = members.map(member => records.get(member.recordId)).filter(record => record?.included);
     const relevant = billable.length ? billable : members.map(member => records.get(member.recordId)).filter(Boolean);
     const date = relevant.map(record => record.date).filter(Boolean).sort()[0] || '';
@@ -2803,6 +3128,22 @@ function syncRecordsToUnits() {
   const rank = new Map();
   state.units.forEach((unit,index) => { if (!rank.has(unit.recordId)) rank.set(unit.recordId,index); });
   state.records.sort((a, b) => (rank.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (rank.get(b.id) ?? Number.MAX_SAFE_INTEGER));
+  // Import order, undo and draft recovery may interleave manually bound records.
+  const groups=boundRecords();
+  if (!groups.size) return;
+  const ordered=[], seen=new Set(), pages=new Map();
+  for (const r of state.records) {
+    const id=r.binding?.id;
+    if (!groups.has(id)) ordered.push(r);
+    else if (!seen.has(id)) { ordered.push(...groups.get(id)); seen.add(id); }
+  }
+  for (const u of state.units) {
+    if(!pages.has(u.recordId)) pages.set(u.recordId,[]);
+    pages.get(u.recordId).push(u);
+  }
+  const units=ordered.flatMap(r=>pages.get(r.id)||[]);
+  if(units.length===state.units.length) {state.records=ordered;state.units=units;}
+
 }
 
 function flightPrefixFromSeller(seller) {
@@ -3374,7 +3715,7 @@ function setFinanceView(show, navigate=true) {
 function syncFinanceRoute() {
   const show=window.location.hash==='#finance';
   if(show===(state.activeView==='finance'))return;
-  if(financeDirty || previewDirty || isLocked() || ['previewDialog','editDialog','financeVerificationDialog','financeToolsDialog','financeApiDialog'].some(id=>el(id).open)){
+  if(financeDirty || previewDirty || isLocked() || ['moveDialog','previewDialog','editDialog','financeVerificationDialog','financeToolsDialog','financeApiDialog'].some(id=>el(id).open)){
     window.history.pushState(null,'',state.activeView==='finance'?'#finance':window.location.pathname+window.location.search);
     toast('请先保存或重置修改，关闭核对窗口并等待处理结束');return;
   }
@@ -3508,7 +3849,7 @@ function renderFinance() {
   el('closeFinanceButton').disabled=isLocked();
   el('financeAddButton').disabled=isLocked();el('financeFilter').disabled=!canInspectFinance();
   el('financeExportButton').disabled=isLocked()||!records.length;
-  el('financeApiToolsButton').hidden=!window.invoiceDesktop?.verifyInvoice;
+  el('financeApiToolsButton').hidden=!sharedEnabled();
   el('financeApiToolsButton').disabled=isLocked();
   if(el('financeToolsDialog').open)renderFinanceBatchPlan();
   if(visible.length&&!visible.some(record=>record.id===financeRecordId)&&!financeDirty){financeRecordId=visible[0].id;loadFinanceForm();}
@@ -3556,8 +3897,7 @@ function loadFinanceForm({preservePreview=false}={}) {
   el('financeExtraFields').innerHTML=fields([['购买方税号',record.buyerTaxId||'未识别'],['销售方',record.seller||'未识别'],['发票号码',record.number||'未识别']]);
   el('financeTaxSummary').innerHTML=`<span>税率 <b>${f.rates?.length?f.rates.join('% / ')+'%':f.exempt?'免税':'待核对'}</b></span><span>票面税额 <b>${Number.isFinite(f.tax)?'¥'+money.format(f.tax):'未识别'}</b></span>`;
   const result=verificationResult(record),api=apiVerification(record),attachment=isFinanceAttachment(record);
-  const desktop=Boolean(window.invoiceDesktop?.verifyInvoice);
-  const plan=desktop&&!attachment&&!result?planVerification(financeRecords(),[record]):null;
+  const plan=sharedEnabled()&&!attachment&&!result?planVerification(financeRecords(),[record]):null;
   const hasOtherResult=Boolean(plan?.counts.handled);
   const statusLabel=({'01':'正常','02':'作废','03':'红冲'})[api?.receipt?.invoiceStatus];
   const returnedType=api?.typeLabel;
@@ -3569,7 +3909,7 @@ function loadFinanceForm({preservePreview=false}={}) {
   el('financeVerificationBadge').dataset.result=result?.result||'unchecked';
   el('financeVerificationSection').dataset.result=result?.result||'unchecked';
   const checkedAt=new Date(result?.checkedAt||'');
-  el('financeVerificationTime').textContent=result?(result.source==='lemon'?'柠檬云 · 本机记录':'官网 · 人工登记')+(Number.isFinite(+checkedAt)?' · '+checkedAt.toLocaleString('zh-CN',{hour12:false}):''):'';
+  el('financeVerificationTime').textContent=result?(result.source==='lemon'?(api?.receipt.shared?'柠檬云 · 共享查验':'柠檬云 · 个人查验'):'官网 · 人工登记')+(Number.isFinite(+checkedAt)?' · '+checkedAt.toLocaleString('zh-CN',{hour12:false}):''):'';
   el('financeManualResult').textContent=api&&manual&&!resolvedManually?verificationLabel({...record,apiReceipt:null})+' · 仍需复核原回执':'';
   el('financeRecordVerification').textContent=manual?'修改人工登记':api?'补登记官网结果':'登记官方结果';
   el('financeRecordVerification').hidden=Boolean(api&&!showSupplement);
@@ -3581,15 +3921,20 @@ function loadFinanceForm({preservePreview=false}={}) {
   el('financePreviewButton').classList.toggle('is-excluded', !record.included);
   el('financeVerificationSection').hidden=attachment;
   el('financeApiVerify').hidden=!plan?.jobs.length;
-  el('financeApiVerify').textContent=financeCacheState==='ready'&&!financeApiConfigured?'配置密钥':'查验此票';
-  el('financeApiHint').textContent=result?'':hasOtherResult?'请查看本批同票的原有记录。':!desktop?'':financeCacheState==='loading'?'正在读取本机查验记录…':financeCacheState==='error'?'本机记录读取失败，请从批量查验入口重新读取。':plan?.invalid.get(record)||'';
+  const checking = verificationActivity?.running && verificationActivity.current === apiIdentity(record);
+  el('financeApiVerify').textContent=checking?'查验中…':'查验此票';
+  if (checking) {
+    el('financeVerificationBadge').textContent='正在查验';
+    el('financeVerificationBadge').dataset.result='working';
+  }
+  el('financeApiHint').textContent=result?'':hasOtherResult?'请查看本批同票的原有记录。':!sharedEnabled()?'':financeCacheState==='loading'?'正在读取本机查验记录…':financeCacheState==='error'?'本机记录读取失败，请从批量查验入口重新读取。':plan?.invalid.get(record)||'';
   el('financeApiResult').hidden=!api;
-  el('financeApiResultMessage').textContent=resolvedManually?'已保留原查验回执，不重复提交。':api?.result==='inconsistent'?'请对照原票，暂不确认抵扣。':api?.result==='retrieved'?'回执字段不完整，请在官网核对。':api?.result==='notfound'?'请复核票面字段，查无此票不代表假票。':api&&api.result!=='consistent'?'请在官网核对，本票不会重复提交。':'';
+  el('financeApiResultMessage').textContent=resolvedManually?'已保留原查验回执，不重复提交。':api?.result==='inconsistent'?'请对照原票，暂不确认抵扣。':api?.result==='retrieved'?'回执字段不完整，请在官网核对。':api?.result==='notfound'?'请复核票面字段，查无此票不代表假票。':api&&api.result!=='consistent'?'请在官网核对，本票不会重复提交。':api?.receipt.shared?'票号、日期与价税合计一致，抬头请对照原票。':'';
   const differences=api?.differences||[];
   el('financeApiDifferences').hidden=!differences.length;
   el('financeApiDifferences').innerHTML=differences.map(({label,local,remote})=>`<li><strong>${escapeHtml(label)}</strong> <span>本机：${escapeHtml(local??'未识别')}</span> <span>返回：${escapeHtml(remote)}</span></li>`).join('');
   const remote=api?.receipt?.fields||{};
-  el('financeApiReturned').innerHTML=api?fields([['柠檬云结果',verificationLabel({...record,verification:null})],['查验时间',api.checkedAt?new Date(api.checkedAt).toLocaleString('zh-CN',{hour12:false}):'未返回'],['发票状态',statusLabel||'服务未返回'],['返回票种',returnedType||'未返回'],['返回票号',remote.number||'未返回'],['开票日期',remote.date||'未返回'],['返回价税合计',remote.gross||'未返回'],['返回购买方',remote.buyer||'未返回'],['返回购买方税号',remote.buyerTaxId||'未返回'],['返回销售方',remote.seller||'未返回'],['不含税额 / 税额',`${remote.net||'未返回'} / ${remote.tax||'未返回'}`],...(api.receipt.message?[['服务说明',api.receipt.message]]:[])]):'';
+  el('financeApiReturned').innerHTML=api?fields([['柠檬云结果',verificationLabel({...record,verification:null})],['查验时间',api.checkedAt?new Date(api.checkedAt).toLocaleString('zh-CN',{hour12:false}):'未返回'],['发票状态',statusLabel||'服务未返回'],['返回票种',returnedType||'未返回'],['返回票号',remote.number||'未返回'],['开票日期',remote.date||'未返回'],['返回价税合计',remote.gross||'未返回'],...(api.receipt.shared?[]:[['返回购买方',remote.buyer||'未返回'],['返回购买方税号',remote.buyerTaxId||'未返回'],['返回销售方',remote.seller||'未返回'],['不含税额 / 税额',`${remote.net||'未返回'} / ${remote.tax||'未返回'}`]]),...(api.receipt.message?[['服务说明',api.receipt.message]]:[])]):'';
   el('financeVerificationFields').innerHTML=fields(verificationFields(record));
   const checks=auditInvoices(state.records,hasExportablePage).find(item=>item.id===record.id)?.issues||[];
   el('financeChecks').innerHTML=checks.length?checks.map(issue=>`<li>${escapeHtml(issue)}</li>`).join(''):'<li>本地字段与金额预审未发现异常；不代表官方真伪查验。</li>';
@@ -3657,14 +4002,57 @@ function saveFinance(advance=false) {
   showFinanceMessage(moved?'已保存上一张，正在核对下一张':'财务审查已保存');
 }
 
+function openVerificationPlan(id=''){
+  if (isLocked() || !sharedEnabled()) return;
+  if (financeDirty || previewDirty) return toast('请先保存或重置当前修改');
+  verificationSingleId = id;
+  quotaStatus = '';
+  renderFinanceBatchPlan();
+  el('financeToolsDialog').showModal();
+  void hydrateApiVerification().then(refreshQuota);
+}
+
+async function refreshQuota() {
+  const generation = ++quotaGeneration;
+  if (!el('financeToolsDialog').open || !sharedEnabled() || !usingShared()) return;
+  quotaStatus = '正在读取今日共享额度…';
+  renderFinanceBatchPlan();
+  let text;
+  try {
+    const {site,ip} = await sharedQuota();
+    text = '今日剩余 · 当前 IP ' + ip + '/50 张 · 全站 ' + site + '/300 张';
+    if (!site || !ip) text += '。新票请明天再查，已查过的可读取结果。';
+  } catch { text = '暂时无法读取额度 · 每个 IP 每天 50 张，全站 300 张'; }
+  if (generation !== quotaGeneration || !el('financeToolsDialog').open) return;
+  quotaStatus = text;
+  renderFinanceBatchPlan();
+}
+
 function renderFinanceBatchPlan(){
-  const {jobs,counts}=planVerification(financeRecords());
+  const records = financeRecords(), single = Boolean(verificationSingleId);
+  const selected = single ? records.filter(r=>r.id === verificationSingleId) : records;
+  const {jobs,counts,invalid} = planVerification(records,selected);
+  el('financeToolsTitle').textContent = single ? '确认查验此票' : '批量查验';
+  el('financeScope').textContent = single ? selected[0]?.seller || selected[0]?.source || '' : '按整批顺序查验，包含当前筛选外的发票。';
+  el('financeBatchInfo').hidden = single;
+  el('financeSingleInfo').hidden = !single;
+  el('financeSingleInfo').innerHTML = single && selected.length ? verificationFields(selected[0]).filter(([,value])=>!String(value).includes('未识别')).map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+escapeHtml(v)+'</dd></div>').join('') : '';
   el('financeBatchReady').textContent=jobs.length;
   el('financeBatchSkips').innerHTML=Object.entries(financeSkipLabels).map(([key,label])=>'<div><dt>'+label+'</dt><dd>'+counts[key]+'</dd></div>').join('');
   el('financeBatchLast').textContent=financeBatchLast;
-  el('financeBatchLast').hidden=!financeBatchLast;
-  el('financeApiConfigState').textContent=financeCacheState==='loading'?'正在读取本机查验记录…':financeCacheState==='error'?'读取本机记录失败。请关闭后重开批量查验。':!financeApiConfigured?'请先配置自己的 API Key。':!jobs.length?'没有可提交的新发票。':'';
-  el('financeApiBatch').disabled=isLocked()||financeCacheState!=='ready'||!financeApiConfigured||!jobs.length;
+  el('financeBatchLast').hidden=single||!financeBatchLast;
+  const shared=usingShared();
+  el('financeChannelLabel').hidden=!financeApiConfigured;
+  el('financeChannel').value=shared?'shared':'personal';
+  el('financeQuota').hidden=!shared;
+  el('financeQuota').textContent=quotaStatus;
+  el('financeDisclosure').textContent=shared
+    ? '确认后经 Cloudflare 向柠檬云提交票号、代码、日期、金额及校验码后六位。原件不上传，同票只查一次。'
+    : '用个人额度直接向柠檬云提交票号、代码、日期、金额及校验码后六位。原件不上传。';
+  el('financeApiConfigState').textContent=financeCacheState==='loading'?'正在读取本机查验记录…':financeCacheState==='error'?'读取本机记录失败。请关闭后重开批量查验。':!jobs.length?(single&&invalid.size?invalid.values().next().value:'没有可提交的新发票。'):'';
+  el('financeApiBatch').disabled=isLocked()||financeCacheState!=='ready'||!sharedEnabled()||!jobs.length;
+  el('financeApiBatch').textContent=jobs.length?'确认查验 '+jobs.length+' 张':'暂无可查发票';
+  el('financeApiSettings').hidden=!window.invoiceDesktop?.configureVerification;
   el('financeApiSettings').disabled=isLocked()||financeCacheState==='loading';
 }
 
@@ -3676,24 +4064,35 @@ function refreshFinanceVerificationUi(preservePreview=false){
 }
 
 async function hydrateApiVerification(){
-  const desktop=window.invoiceDesktop;if(!desktop?.cachedVerifications)return;
+  const desktop=window.invoiceDesktop;
+  if(!sharedEnabled())return;
   const generation=++financeApiGeneration;
   financeCacheState='loading';refreshFinanceVerificationUi();
   try{
-    const configured=await desktop.verificationConfigured();
+    const configured=desktop?.verificationConfigured ? await desktop.verificationConfigured() : false;
     const invoices=new Map();
     for(const r of state.records){
       const id=apiIdentity(r);
       if(id&&!isFinanceAttachment(r))invoices.set(id,{number:String(r.number),code:r.finance?.code||'',date:'',gross:'',net:'',checkCode:''});
     }
     const requests=[...invoices.values()], receipts=[];
-    for(let offset=0;offset<requests.length;offset+=2000){
+    for(let offset=0;desktop?.cachedVerifications && offset<requests.length;offset+=2000){
       if(generation!==financeApiGeneration)return;
       receipts.push(...await desktop.cachedVerifications(requests.slice(offset,offset+2000)));
     }
     if(generation!==financeApiGeneration)return;
     financeApiConfigured=configured;
     const byIdentity=new Map(receipts.map(receipt=>[receipt.identity,receipt]));
+    if (typeof localStorage !== 'undefined') {
+      const pending=planVerification(financeRecords()).jobs.filter(job=>!byIdentity.has(job.identity));
+      for (let n=0;n<pending.length;n+=32) {
+        await Promise.all(pending.slice(n,n+32).map(async ({identity, request})=>{
+          const receipt=await cachedShared(identity,request);
+          if(receipt)byIdentity.set(identity,receipt);
+        }));
+        if(generation!==financeApiGeneration)return;
+      }
+    }
     let changed=false;
     for(const r of state.records){const receipt=byIdentity.get(apiIdentity(r));if(receipt&&!isFinanceAttachment(r)&&JSON.stringify(r.apiReceipt)!==JSON.stringify(receipt)){r.apiReceipt=receipt;changed=true;}}
     financeCacheState='ready';
@@ -3713,7 +4112,7 @@ function openApiConfiguration(){
 async function saveApiConfiguration(event){
   event.preventDefault();if(isLocked()||!window.invoiceDesktop?.configureVerification)return;
   const input=el('financeApiKey'),button=el('financeApiConfigSave');if(button.disabled)return;button.disabled=true;
-  try{await window.invoiceDesktop.configureVerification(input.value.trim());input.value='';el('financeApiDialog').close();await hydrateApiVerification();}
+  try{await window.invoiceDesktop.configureVerification(input.value.trim());input.value='';verificationChannel='personal';el('financeApiDialog').close();await hydrateApiVerification();}
   catch(error){el('financeApiConfigMessage').textContent=typeof error==='string'?error:'配置失败，请检查密钥或本机存储';}
   finally{button.disabled=false;}
 }
@@ -3728,14 +4127,16 @@ function dismissVerificationNotice(){
 
 async function runApiVerification(batch=false){
   if(isLocked()||financeDirty||previewDirty)return toast('请先保存或重置修改，等待当前处理结束');
-  const desktop=window.invoiceDesktop;if(!desktop?.verifyInvoice||financeCacheState!=='ready'||!financeApiConfigured)return;
+  const desktop=window.invoiceDesktop, shared=usingShared();
+  if(!sharedEnabled() || financeCacheState!=='ready' || (shared && !el('financeToolsDialog').open))return;
+  if (!batch && verificationSingleId && verificationSingleId !== financeRecordId) return toast('当前票据已变化，请重新选择');
   const records=financeRecords();
   const selected=batch?records:records.filter(r=>r.id===financeRecordId);
   const {jobs,counts,invalid,skipped}=planVerification(records,selected);
   if(!jobs.length){if(batch)renderFinanceBatchPlan();else if(invalid.size)toast(invalid.values().next().value);return;}
   financeApiBusy=true;
   clearTimeout(verificationNoticeTimer);
-  if(batch)el('financeToolsDialog').close();
+  el('financeToolsDialog').close();
   el('financeProgress').hidden=true;
   el('financeImportActivity').hidden=true;
   const outcomes={consistent:0,issue:0,unknown:0};
@@ -3748,8 +4149,8 @@ async function runApiVerification(batch=false){
       verificationActivity.current=identity;
       verificationActivity.stage='第 '+(completed+1)+' 张 · '+(target?.seller||target?.source||'正在提交');
       renderVerificationActivity();
-      if(state.activeView==='finance')renderFinance();
-      const receipt=await desktop.verifyInvoice(request);
+      if(state.activeView==='finance')refreshFinanceVerificationUi(true);
+      const receipt=shared?await checkShared(identity,request):await desktop.verifyInvoice(request);
       if(receipt?.identity!==identity)throw Error('返回票号身份不符');
       let outcome='unknown', hasIssue=false;
       for(const r of state.records)if(!isFinanceAttachment(r)&&apiIdentity(r)===identity){
@@ -3783,8 +4184,11 @@ async function runApiVerification(batch=false){
     const skipText=skipped?'跳过 '+skipped+' 条（'+Object.entries(financeSkipLabels).filter(([key])=>counts[key]).map(([key,label])=>label+' '+counts[key]).join('、')+'）。':'';
     const stopText=stopped?'查验已停止，'+(jobs.length-completed)+' 张未取得结果。':'';
     if(batch)financeBatchLast=summary+skipText+stopText+(lastError||stopReason||'');
+    verificationActivity.reason = lastError || stopReason;
+    renderVerificationActivity();
     render();
-    toast(batch?financeBatchLast:lastError||summary+stopText);
+    if(!batch && completed && verificationActivity.latestId)inspectFinanceResult(verificationActivity.latestId);
+    toast(batch?financeBatchLast:lastError||verificationActivity.latest||summary+stopText);
     if(!batch&&lastError)showFinanceMessage(lastError);
   }
 }
@@ -3796,11 +4200,10 @@ function verificationFields(r){
 
 async function openOfficialVerification(event){
   if(tourDemo){event.preventDefault();return toast('虚拟发票仅用于演练');}
-  if(financeDirty||isLocked()){event.preventDefault();el('financeMessage').textContent='请先保存或重置修改，等待处理结束';return;}
   if(!window.invoiceDesktop)return;
   event.preventDefault();
   try{await window.invoiceDesktop.openOfficialVerification();}
-  catch{el('financeMessage').textContent='未能打开浏览器，请手动访问 inv-veri.chinatax.gov.cn。';}
+  catch{el('financeMessage').textContent='浏览器打开失败，请访问 https://inv-veri.chinatax.gov.cn/';}
 }
 
 function openVerificationResult(){
@@ -4391,6 +4794,7 @@ function resetBatch() {
   deletedPages.length = 0;
   dismissDeleteNotice();
   dismissImportNotice();
+  void releaseOcrWorker();
   releasePdfDocuments(state.files);
   state.files = [];
   state.records = [];
@@ -4519,6 +4923,7 @@ async function restoreLocalDraft(switched) {
     state.records = draft.records || [];
     state.records.forEach(migrateVerification);
     state.units = draft.units || [];
+    if (boundRecords().size) syncRecordsToUnits();
     recoverCategories(state.records, state.units);
     recoverBuyerFields(state.records, state.units);
     state.duplicatePages = draft.duplicatePages || 0;
@@ -4633,7 +5038,9 @@ function renderVerificationActivity() {
   const a=verificationActivity;
   const title=a?.running?'正在查验发票':a?.stopped?'查验已停止':'查验结束';
   const summary=a ? ['一致 '+a.outcomes.consistent+' 张','需复核 '+a.outcomes.issue+' 张','未确认 '+a.outcomes.unknown+' 张',a.skipped?'跳过 '+a.skipped+' 条':'',a.stopped&&a.done<a.total?'未返回 '+(a.total-a.done)+' 张':''].filter(Boolean).join(' · ') : '';
-  renderActivity('verification',a,title,summary,Boolean(a?.latestId));
+  const issues = a && !a.running && (a.outcomes.issue + a.outcomes.unknown > 0);
+  el('verificationIssues').hidden=!issues;
+  renderActivity('verification',a,title,a?.reason ? a.reason+' · '+summary : summary, Boolean(a?.latestId)&&!issues);
 }
 
 function escapeHtml(value) { return String(value ?? '').replace(/[&<>'"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c])); }
@@ -4653,7 +5060,7 @@ function toast(message) {
 
 async function prepareDesktopUpdate() {
   if(el('tourWorkspace').open)throw new Error('请先退出操作引导');
-  if (isLocked() || previewDirty || financeDirty || ['previewDialog','editDialog','buyerCheckDialog','detailsDialog','batchExportDialog','financeVerificationDialog','financeApiDialog','financeToolsDialog','featureGuideDialog','feedbackDialog','projectsDialog','tourWorkspace'].some(id => el(id).open)) {
+  if (isLocked() || previewDirty || financeDirty || ['previewDialog','editDialog','buyerCheckDialog','detailsDialog','batchExportDialog','moveDialog','financeVerificationDialog','financeApiDialog','financeToolsDialog','featureGuideDialog','feedbackDialog','projectsDialog','tourWorkspace'].some(id => el(id).open)) {
     throw new Error('请先保存修改、关闭核对窗口，并等待识别或导出结束');
   }
   state.updating = true;
@@ -4702,7 +5109,7 @@ if(tourDemo){
     rotate:{target:()=>el('rotatePreviewButton'),title:'看清方向不正的票面',message:'旋转只改变预览方向，不会改动原文件。滚轮可放大查看小字。',action:'点击「左转 90°」'},
     save:{target:()=>el('previewEditButton'),title:'核对报销金额',message:'比较原件与右侧金额。保存后，本批报销合计会同步更新。',action:'核对后点「确认并保存」'},
     previewClose:{target:()=>el('closePreviewButton'),title:'核对结果已保存',message:'返回列表就能看到这张发票的核对状态，其他票据仍可继续处理。',action:'点击右上角的 ×'},
-    sort:{target:()=>el('sortModeSelect'),title:'决定 PDF 的页序',message:'导入顺序就是默认页序。按日期、金额或类型排序后，合并顺序也会改变。',action:'选择排序方式，或保留原顺序',pass:()=>tour.advance('sort','delete'),passLabel:'保持导入顺序'},
+    sort:{target:()=>el('sortModeSelect'),title:'决定 PDF 的页序',message:'点「移动」输入编号，或多选后绑定成组。按日期、金额和类型排序会保留组内顺序。',action:'选择排序方式，或保留原顺序',pass:()=>tour.advance('sort','delete'),passLabel:'保持导入顺序'},
     delete:{target:()=>document.querySelector('[data-unit-delete]'),title:'移除多余的一页',message:'只删除当前页，保留同一文件的其他页。整张发票有误时可以用「替换」。',action:'点击缩略图右上角的 ×',pass:()=>tour.advance('delete','details')},
     undo:{target:()=>el('undoPageDeleteButton'),title:'恢复刚刚删除的票面',message:'撤销后，票面回到原位置，报销合计也会恢复。',action:'点击「撤销删除」或按 Ctrl+Z'},
     details:{target:()=>el('exportButton'),title:'查看报销明细',message:'一张发票对应一条明细。附件会单独列出，不计入报销合计。',action:'点击「查看明细」'},
@@ -4710,7 +5117,7 @@ if(tourDemo){
     detailsClose:{target:()=>el('closeDetailsButton'),title:'按页码找到发票',message:'核对开票日期、报销金额和页码。表格和原件可以逐项对照。',action:'点击右上角的 × 返回列表'},
     finance:{target:()=>el('financeButton'),title:'检查票种与税额',message:'进入财务审查后，可对照原件查看专票、普票和附件，逐张处理。',action:'点击「财务审查」'},
     financeNext:{target:()=>el('financeNextButton'),title:'对照原件连续审查',message:'核对右侧金额和税额。实际审查中，修改后可保存并转到下一张。',action:'点击「下一张」查看另一份凭证'},
-    financeFilter:{target:()=>el('financeFilter'),title:'只看需要处理的票据',message:'筛选能快速找出专票或待核对项。桌面版批量查验仍会检查整批可查发票。',action:'选择票种或状态',pass:()=>tour.advance('financeFilter','financeBack')},
+    financeFilter:{target:()=>el('financeFilter'),title:'只看需要处理的票据',message:'筛选能快速找出专票或待核对项。批量查验仍会检查整批可查发票。',action:'选择票种或状态',pass:()=>tour.advance('financeFilter','financeBack')},
     financeBack:{target:()=>el('closeFinanceButton'),title:'审查后继续整理',message:'返回时保留这批票据。财务 Excel 和报销明细可分别导出。',action:'点击「票据整理」'},
     export:{target:()=>el('mergeButton'),title:'生成整批报销资料',message:'合并 PDF 保留原件和附件，Excel 明细列出金额和对应页码。',action:'点击「导出报销资料」'},
     formats:{target:()=>el('batchFormats'),title:'选择需要的文件',message:'可以单独导出一份文件。两项都选时，网页版下载 ZIP，桌面版分别保存。',action:'勾选格式，或保留两项',pass:()=>tour.advance('formats','confirm'),passLabel:'保留当前选择'},

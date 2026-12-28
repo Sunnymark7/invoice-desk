@@ -13,6 +13,7 @@ if (window.__TAURI__?.core?.invoke && new URLSearchParams(window.location.search
       channel.onmessage = onProgress;
       return window.__TAURI__.core.invoke('install_update', { version, onProgress: channel });
     },
+    async openLemonPortal() { return window.__TAURI__.core.invoke('open_lemon_portal'); },
     async openOfficialVerification() {
       return window.__TAURI__.core.invoke('open_official_verification');
     },

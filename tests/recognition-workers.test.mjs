@@ -242,3 +242,61 @@ test('live previews have a page meter, never double count and keep their canvas 
   assert.equal(app.run('totalAmount(countedRecords())'),20);
   assert.equal(app.run('state.records.some(r=>r.provisional)'),false);
 });
+
+test('PDF lookahead extracts once, commits in order and deduplicates even if the second file finishes first',async t=>{
+  const app=loadApp();
+  t.after(app.cleanup);
+  device(app,8,8);
+  const workers=[], finished=[], reads=[], started=Promise.withResolvers();
+  app.context.pdfjsLib.PDFWorker=class {
+    constructor(){workers.push(this); this.promise=Promise.resolve();}
+    destroy(){this.destroyed=true;}
+  };
+  app.context.pdfjsLib.getDocument=({data})=>{
+    const id=data.at(-1);
+    return {promise:Promise.resolve({numPages:1,getPage:async()=>({
+      getViewport:()=>({}),cleanup(){},
+      async getTextContent(){
+        if(id===1) await started.promise;
+        if(id===2) started.resolve();
+        finished.push(id);
+        return {items:invoice(id===8?1:id)};
+      }
+    })})};
+  };
+  app.context.textInReadingOrder=text=>text;
+  app.context.needsOcrRecognition=()=>false;
+  await app.context.addFiles([1,2,3,4,5,6,7,8,3].map(n=>({
+    name:n+'.pdf',type:'application/pdf',size:6,
+    arrayBuffer:async()=>{reads.push(n);return new Uint8Array([37,80,68,70,45,n]).buffer;}
+  })));
+  assert.equal(workers.length,2);
+  assert.equal(finished[0],2);
+  assert.deepEqual(finished.sort(),[1,2,3,4,5,6,7,8]);
+  assert.equal(reads.length,9);
+  assert.equal(app.run('state.records.map(r=>r.source).join()'),'1.pdf,2.pdf,3.pdf,4.pdf,5.pdf,6.pdf,7.pdf');
+  assert.equal(app.run('state.duplicatePages'),2);
+  assert.equal(app.run('totalAmount(countedRecords())'),70);
+  app.context.clearAll();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert(workers.every(worker=>worker.destroyed));
+});
+
+test('only one image reader may remain warm until the next import or project clear',async t=>{
+  const app=loadApp();
+  t.after(app.cleanup);
+  device(app,8,8);
+  let released=0;
+  app.context.createScanReader=()=>({releaseScanWorker(){released++;}});
+  const first=app.context.scanReader(0);
+  app.context.scanReader(1);
+  await app.context.releaseOcrWorker({keepWarm:true});
+  assert.equal(released,1);
+  assert.equal(app.context.scanReader(0),first);
+  app.context.clearAll();
+  assert.equal(released,2);
+  device(app,4,4);
+  app.context.scanReader(0);
+  await app.context.releaseOcrWorker({keepWarm:true});
+  assert.equal(released,3);
+});

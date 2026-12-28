@@ -8,7 +8,13 @@ mod verification;
 
 #[tauri::command]
 fn open_official_verification(app: tauri::AppHandle) -> Result<(), String> {
-    app.opener().open_url("https://inv-veri.chinatax.gov.cn/fpcygzfw/national-invoice-check", None::<&str>)
+    app.opener().open_url("https://inv-veri.chinatax.gov.cn/", None::<&str>)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn open_lemon_portal(app: tauri::AppHandle) -> Result<(), String> {
+    app.opener().open_url("https://www.nmy.cn/", None::<&str>)
         .map_err(|error| error.to_string())
 }
 
@@ -73,7 +79,7 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updates::Updates::default())
         .plugin(tauri_plugin_opener::Builder::new().open_js_links_on_click(false).build())
-        .invoke_handler(tauri::generate_handler![save_export, read_import_file, open_official_verification, updates::check_update, updates::install_update, verification::verification_configured, verification::configure_verification, verification::cached_verifications, verification::verify_invoice])
+        .invoke_handler(tauri::generate_handler![save_export, read_import_file, open_official_verification, open_lemon_portal, updates::check_update, updates::install_update, verification::verification_configured, verification::configure_verification, verification::cached_verifications, verification::verify_invoice])
         .run(tauri::generate_context!())
         .expect("无法启动票据台");
 }

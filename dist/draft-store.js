@@ -1,4 +1,4 @@
-import {projectStats,projectDetails,addToProject} from './project-data.js?v=20261213-v0412';
+import {projectStats,projectDetails,addToProject} from './project-data.js?v=0414';
 const draftKey = id => id ? 'project:'+id : 'current';
 const emptyCatalog = () => ({active:'', items:[], inbox:projectStats()});
 const STORE = 'drafts';

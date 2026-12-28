@@ -62,8 +62,12 @@ export function addToProject(target,source,selection) {
     if(existing)fileIds.set(fileId,existing.id);
     else next.files.push({...file,id});
   }
+  const bindings=new Map();
+  let nextGroup=dest.records.reduce((max,r)=>Math.max(max,r.binding?.number||0),0);
   for (const r of records) {
+    if(r.binding && !bindings.has(r.binding.id)) bindings.set(r.binding.id,{id:crypto.randomUUID(),number:++nextGroup});
     const copy={...r,id:ids.get(r.id),projectSourceId:r.projectSourceId || r.id,fileId:fileIds.get(r.fileId)};
+    if (r.binding) copy.binding={...bindings.get(r.binding.id),order:r.binding.order};
     if(r.linkedInvoiceId) {
       copy.linkedInvoiceId=ids.get(r.linkedInvoiceId) || '';
       if(!copy.linkedInvoiceId) {

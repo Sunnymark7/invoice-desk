@@ -126,11 +126,18 @@ export function apiVerification(r){
     const f=a.fields||{},norm=s=>String(s??'').normalize('NFKC').replace(/\s/g,'');
     const amount=s=>/^-?\d+(?:\.\d{1,2})?$/.test(norm(s))?cents(Number(norm(s))):null;
     const compare=(key,label,local,mismatch)=>{if(mismatch)differences.push({label,local,remote:f[key]});};
+    if (a.shared) {
+      const labels = {number:'发票号码',code:'发票代码',date:'开票日期',gross:'价税合计',net:'不含税金额'};
+      const local = {number:r.number,code:r.finance?.code,date:r.date,gross:r.amount,net:r.finance?.net};
+      for (const key of a.differences || []) if (Object.hasOwn(labels,key))
+        differences.push({label:labels[key],local:local[key],remote:'与提交值不符'});
+    }
     const gross=amount(f.gross);
     compare('number','发票号码',r.number,f.number&&norm(f.number)!==norm(r.number));
     compare('code','发票代码',r.finance?.code,f.code&&String(r.number).trim().length===8&&norm(f.code)!==norm(r.finance?.code));
     compare('gross','价税合计',r.amount,gross!==null&&Number.isFinite(r.amount)&&gross!==cents(r.amount));
-    let unreadable = false;
+    let unreadable = a.shared && (!a.complete || a.invoiceStatus!=='01' || !f.date || !r.date ||
+      (String(r.number).trim().length===8 && !f.code));
     for(const [key,label] of [['net','不含税金额'],['tax','票面税额']]){
       const local=r.finance?.[key],remote=amount(f[key]);
       if (norm(f[key]) && remote===null) unreadable=true;
